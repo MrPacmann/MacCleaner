@@ -111,6 +111,8 @@ enum Scanner {
             return ScanResult(items: await scanBrokenPlists(), denied: false)
         case "privacy":
             return ScanResult(items: await scanPrivacy(), denied: false)
+        case "steam":
+            return ScanResult(items: await scanSteam(), denied: false)
         default:
             throw ScanError.unknownCategory
         }
@@ -461,6 +463,94 @@ enum Scanner {
                 add(dir + "/formhistory.sqlite", "Firefox: formhistory (\(prof))",
                     L10n.shared.t("note.formhistory"))
             }
+        }
+        return items.sorted { $0.size > $1.size }
+    }
+
+    // MARK: - Steam
+
+    /// Достаёт значение поля из VDF/ACF-файла Steam.
+    /// Формат строки: "key"\t\t"value" — разбиваем по кавычкам.
+    static func vdfValue(_ key: String, in text: String) -> String? {
+        for rawLine in text.split(separator: "\n") {
+            let parts = rawLine.split(separator: "\"", omittingEmptySubsequences: false)
+            // ["", key, "\t\t", value, ...]
+            if parts.count >= 4, parts[1] == key {
+                return String(parts[3])
+            }
+        }
+        return nil
+    }
+
+    /// Steam: установленные игры + служебный мусор (недокачки, мастерская, кэши).
+    /// Игры удаляем как папки — Steam переустановит их при желании.
+    /// Сохранения (userdata) и конфиги не трогаем.
+    static func scanSteam() async -> [CleanItem] {
+        let fm = FileManager.default
+        let steamRoot = home + "/Library/Application Support/Steam"
+        let mainApps = steamRoot + "/steamapps"
+        guard fm.fileExists(atPath: mainApps) else { return [] }
+
+        // Все библиотеки Steam: основная + дополнительные из libraryfolders.vdf
+        var libraries = [mainApps]
+        if let text = try? String(contentsOfFile: mainApps + "/libraryfolders.vdf", encoding: .utf8) {
+            for rawLine in text.split(separator: "\n") {
+                let parts = rawLine.split(separator: "\"", omittingEmptySubsequences: false)
+                guard parts.count >= 4, parts[1] == "path" else { continue }
+                let libPath = String(parts[3]).replacingOccurrences(of: "\\\\", with: "\\")
+                let apps = libPath + "/steamapps"
+                if apps != mainApps, fm.fileExists(atPath: apps) {
+                    libraries.append(apps)
+                }
+            }
+        }
+
+        var items: [CleanItem] = []
+        let gameNote = L10n.shared.t("note.steamgame")
+        let dlNote = L10n.shared.t("note.steamdl")
+        let wsNote = L10n.shared.t("note.steamws")
+        let shaderNote = L10n.shared.t("note.steamshader")
+
+        for lib in libraries {
+            guard let entries = try? fm.contentsOfDirectory(atPath: lib) else { continue }
+            // Игры: appmanifest_<appid>.acf → имя и папка установки в common/
+            for e in entries where e.hasPrefix("appmanifest_") && e.hasSuffix(".acf") {
+                guard let acf = try? String(contentsOfFile: lib + "/" + e, encoding: .utf8),
+                      let dir = vdfValue("installdir", in: acf) else { continue }
+                let gamePath = lib + "/common/" + dir
+                guard fm.fileExists(atPath: gamePath) else { continue }
+                let size = await duSize(gamePath)
+                guard size >= 64 * 1024 else { continue }
+                let name = vdfValue("name", in: acf) ?? dir
+                items.append(CleanItem(path: gamePath, name: name, size: size,
+                                       mtime: nil, isDir: true, note: gameNote))
+            }
+            // Мусор библиотеки: недокачанные обновления, загрузки мастерской, шейдеры
+            let junkDirs: [(String, String, String)] = [
+                ("downloading", "Steam: downloading", dlNote),
+                ("workshop/downloads", "Steam Workshop: downloads", wsNote),
+                ("shadercache", "Steam: shadercache", shaderNote),
+                ("temp", "Steam: temp", dlNote),
+            ]
+            for (sub, name, note) in junkDirs {
+                let p = lib + "/" + sub
+                guard fm.fileExists(atPath: p) else { continue }
+                let size = await duSize(p)
+                guard size >= 64 * 1024 else { continue }
+                items.append(CleanItem(path: p, name: name, size: size,
+                                       mtime: nil, isDir: true, note: note))
+            }
+        }
+
+        // Кэши самого клиента (перекачаются)
+        let cacheNote = L10n.shared.t("note.steamcache")
+        for (sub, name) in [("appcache", "Steam: appcache"), ("depotcache", "Steam: depotcache")] {
+            let p = steamRoot + "/" + sub
+            guard fm.fileExists(atPath: p) else { continue }
+            let size = await duSize(p)
+            guard size >= 64 * 1024 else { continue }
+            items.append(CleanItem(path: p, name: name, size: size,
+                                   mtime: nil, isDir: true, note: cacheNote))
         }
         return items.sorted { $0.size > $1.size }
     }
