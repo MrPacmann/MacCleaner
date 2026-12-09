@@ -157,6 +157,8 @@ struct ContentView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationManager.shared.setup()
+        // Sentinel: следим за Корзиной (проверка включённости — внутри checkTrash)
+        SentinelMonitor.shared.start()
     }
 
     /// Клик по иконке в Dock (или «Открыть» из её меню), когда окна не видно.

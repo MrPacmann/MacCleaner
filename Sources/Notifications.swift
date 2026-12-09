@@ -77,9 +77,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         try? await UNUserNotificationCenter.current().add(req)
     }
 
-    /// Клик по уведомлению — открываем главное окно
+    /// Клик по уведомлению: «sentinel-…» — лист очистки остатков,
+    /// «cleanable» — раздел «Системный мусор», остальное — просто главное окно
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        await MainActor.run { MenuBarController.shared.openApp() }
+        let id = response.notification.request.identifier
+        await MainActor.run {
+            if id.hasPrefix("sentinel-") {
+                let bundleID = String(id.dropFirst("sentinel-".count))
+                SentinelMonitor.shared.openCleanup(bundleID: bundleID)
+            } else if id == "cleanable" {
+                MenuBarController.shared.openApp()
+                CleanerViewModel.shared?.section = .junk
+            } else {
+                MenuBarController.shared.openApp()
+            }
+        }
     }
 }

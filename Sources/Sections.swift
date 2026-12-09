@@ -1030,6 +1030,7 @@ struct UninstallSheet: View {
     var body: some View {
         let app = model.appsState.pendingApp
         let leftovers = model.appsState.pendingLeftovers
+        let isTrashed = model.appsState.pendingAppIsTrashed
         let totalChosen = chosen.reduce(0) { $0 + (model.sizeIndex[$1] ?? 0) }
 
         VStack(alignment: .leading, spacing: 16) {
@@ -1039,7 +1040,9 @@ struct UninstallSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.shared.f("uninst.title", app?.name ?? ""))
+                    Text(isTrashed
+                         ? L10n.shared.f("uninst.leftovers.t", app?.name ?? "")
+                         : L10n.shared.f("uninst.title", app?.name ?? ""))
                         .font(.title3.bold())
                     Text(L10n.shared.t("uninst.sub"))
                         .font(.callout).foregroundStyle(.secondary)
@@ -1093,8 +1096,10 @@ struct UninstallSheet: View {
                 .font(.caption).foregroundStyle(.tertiary)
 
             HStack {
-                // Сброс: в Корзину уходят только выбранные данные, приложение остаётся
-                if !chosen.isEmpty {
+                // Сброс: в Корзину уходят только выбранные данные, приложение остаётся.
+                // Если приложение уже в Корзине (Sentinel), «Сброс» совпадает с основной
+                // кнопкой — не показываем.
+                if !chosen.isEmpty && !isTrashed {
                     Button {
                         let paths = Array(chosen)
                         model.appsState.showUninstallSheet = false
@@ -1117,11 +1122,13 @@ struct UninstallSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button {
                     var paths = chosen
-                    if let app { paths.insert(app.url.path) }
+                    // Приложение из Sentinel-уведомления уже в Корзине — не трогаем его
+                    if !isTrashed, let app { paths.insert(app.url.path) }
                     model.appsState.showUninstallSheet = false
                     Task { await model.trashPaths(Array(paths)) }
                 } label: {
-                    Text(L10n.shared.f("dlg.confirmTrash", Format.bytes((app?.size ?? 0) + totalChosen)))
+                    Text(L10n.shared.f("dlg.confirmTrash",
+                                       Format.bytes((isTrashed ? 0 : (app?.size ?? 0)) + totalChosen)))
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18).padding(.vertical, 9)
@@ -1931,6 +1938,18 @@ struct SettingsView: View {
                             Toggle("", isOn: Binding(
                                 get: { model.notifyCleanable },
                                 set: { model.notifyCleanable = $0 }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        Divider()
+                        HStack {
+                            Text(L10n.shared.t("settings.ntf.sentinel"))
+                                .font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.sentinelEnabled },
+                                set: { model.sentinelEnabled = $0 }))
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                         }

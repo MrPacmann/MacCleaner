@@ -414,6 +414,22 @@ final class MonitorState {
         return Theme.danger
     }
 
+    /// Словесная оценка нагрузки: минутный load average к числу ядер
+    var loadVerdictKey: String {
+        let ratio = coreCount > 0 ? loadAvg.0 / Double(coreCount) : 0
+        if ratio < 0.35 { return "mon.load.light" }
+        if ratio < 0.7 { return "mon.load.mid" }
+        if ratio < 1.0 { return "mon.load.high" }
+        return "mon.load.over"
+    }
+
+    /// Тренд нагрузки: минутный load против пятнадцатиминутного
+    var loadTrend: String {
+        if loadAvg.0 > loadAvg.2 * 1.15 { return "↗" }
+        if loadAvg.0 < loadAvg.2 * 0.85 { return "↘" }
+        return "→"
+    }
+
     var uptimeText: String {
         let total = Int(uptime)
         let days = total / 86400
@@ -492,11 +508,15 @@ struct MonitorView: View {
                 .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
             MiniBar(value: model.monitor.cpuUsage,
                     color: Color(red: 0.55, green: 0.72, blue: 0.95))
-            Text(L10n.shared.f("mon.loadAvg",
-                               String(format: "%.2f", model.monitor.loadAvg.0),
-                               String(format: "%.2f", model.monitor.loadAvg.1),
-                               String(format: "%.2f", model.monitor.loadAvg.2)))
+            Text(L10n.shared.f("mon.loadVerdict",
+                               L10n.shared.t(model.monitor.loadVerdictKey),
+                               model.monitor.loadTrend))
                 .font(.caption).foregroundStyle(.secondary)
+                // Точные цифры load average — в подсказке по наведению
+                .help(L10n.shared.f("mon.loadAvg",
+                                    String(format: "%.2f", model.monitor.loadAvg.0),
+                                    String(format: "%.2f", model.monitor.loadAvg.1),
+                                    String(format: "%.2f", model.monitor.loadAvg.2)))
             Text(L10n.shared.f("mon.cores", model.monitor.coreCount))
                 .font(.caption2).foregroundStyle(.tertiary)
         }

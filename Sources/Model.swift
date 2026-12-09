@@ -256,6 +256,9 @@ final class L10n {
         "mon.cpu": "Процессор", "mon.memory": "Память", "mon.battery": "Батарея",
         "mon.thermal": "Нагрев", "mon.system": "Система", "mon.disk": "Диск",
         "mon.loadAvg": "Нагрузка: %@ · %@ · %@",
+        "mon.loadVerdict": "Нагрузка: %@ %@",
+        "mon.load.light": "лёгкая", "mon.load.mid": "средняя",
+        "mon.load.high": "высокая", "mon.load.over": "перегрузка",
         "mon.cores": "%d ядер",
         "mon.usedOf": "%@ из %@",
         "mon.swap": "Подкачка: %@",
@@ -290,6 +293,10 @@ final class L10n {
         "hint.orph.s": "Остатки удалённых приложений · %@",
         "hint.lowdisk.t": "Место кончается",
         "hint.lowdisk.s": "Свободно всего %@ — пора навести порядок",
+        "stn.title": "«%@» в Корзине",
+        "stn.body": "Остались служебные файлы: %d шт. · %@ — дочистить?",
+        "uninst.leftovers.t": "Дочистить остатки «%@»?",
+        "settings.ntf.sentinel": "Остатки приложений в Корзине",
     ]
 
     static let en: [String: String] = [
@@ -525,6 +532,9 @@ final class L10n {
         "mon.cpu": "CPU", "mon.memory": "Memory", "mon.battery": "Battery",
         "mon.thermal": "Thermal", "mon.system": "System", "mon.disk": "Disk",
         "mon.loadAvg": "Load: %@ · %@ · %@",
+        "mon.loadVerdict": "Load: %@ %@",
+        "mon.load.light": "light", "mon.load.mid": "moderate",
+        "mon.load.high": "high", "mon.load.over": "overloaded",
         "mon.cores": "%d cores",
         "mon.usedOf": "%@ of %@",
         "mon.swap": "Swap: %@",
@@ -559,6 +569,10 @@ final class L10n {
         "hint.orph.s": "Leftovers of removed apps · %@",
         "hint.lowdisk.t": "Running out of space",
         "hint.lowdisk.s": "Only %@ free — time to clean up",
+        "stn.title": "%@ is in the Trash",
+        "stn.body": "Leftover files found: %d items · %@ — clean them up?",
+        "uninst.leftovers.t": "Clean up %@ leftovers?",
+        "settings.ntf.sentinel": "Leftovers of trashed apps",
     ]
 }
 
@@ -785,6 +799,8 @@ final class AppsState {
     // Лист удаления конкретного приложения
     var pendingApp: AppEntry?
     var pendingLeftovers: [CleanItem] = []
+    /// Приложение уже в Корзине (Sentinel) — в листе чистим только остатки
+    var pendingAppIsTrashed = false
     var showUninstallSheet = false
 }
 
@@ -990,6 +1006,18 @@ final class CleanerViewModel {
     var notifyCleanable: Bool = UserDefaults.standard.object(forKey: "notifyCleanable") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyCleanable, forKey: "notifyCleanable") }
     }
+
+    /// Sentinel: следить за приложениями в Корзине и предлагать дочистить остатки
+    var sentinelEnabled: Bool = UserDefaults.standard.object(forKey: "sentinelEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(sentinelEnabled, forKey: "sentinelEnabled")
+            if sentinelEnabled { SentinelMonitor.shared.start() } else { SentinelMonitor.shared.stop() }
+        }
+    }
+
+    /// Имена .app (Foo.app), которые пользователь удалил через MacCleaner в этой сессии —
+    /// Sentinel их пропускает (остатки мы уже предложили в листе удаления)
+    var recentlyTrashedApps: Set<String> = []
 
     /// Иконка со свободным местом в меню-баре (по умолчанию включена)
     var menuBarEnabled: Bool = UserDefaults.standard.object(forKey: "menuBarEnabled") as? Bool ?? true {
@@ -1329,6 +1357,15 @@ final class CleanerViewModel {
     func prepareUninstall(_ app: AppEntry) async {
         appsState.pendingLeftovers = await Scanner.findLeftovers(of: app)
         appsState.pendingApp = app
+        appsState.pendingAppIsTrashed = false
+        appsState.showUninstallSheet = true
+    }
+
+    /// Sentinel: приложение уже в Корзине — предлагаем дочистить только остатки
+    func prepareLeftoversCleanup(_ app: AppEntry) async {
+        appsState.pendingLeftovers = await Scanner.findLeftovers(of: app)
+        appsState.pendingApp = app
+        appsState.pendingAppIsTrashed = true
         appsState.showUninstallSheet = true
     }
 
@@ -1379,6 +1416,11 @@ final class CleanerViewModel {
         removeFromAllLists(moved)
         selected.subtract(moved)
         freedSession += freed
+        // Запоминаем приложения, удалённые через нас (по имени — путь в Корзине другой),
+        // Sentinel их не трогает
+        for p in moved where p.hasSuffix(".app") {
+            recentlyTrashedApps.insert(URL(fileURLWithPath: p).lastPathComponent)
+        }
         if !moved.isEmpty {
             appendHistory(count: moved.count, bytes: freed, paths: Array(moved))
         }
