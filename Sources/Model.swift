@@ -48,6 +48,7 @@ final class L10n {
         "misc.selected": "Выбрано", "misc.toTrashNote": "Файлы сначала попадут в Корзину",
         "theme.light": "Светлая", "theme.dark": "Тёмная", "theme.system": "Как в системе",
         "apps.unused": "Не открывались 6+ мес: %d · %@",
+        "apps.kind.ios": "iOS", "apps.kind.web": "Веб-приложение", "apps.kind.cask": "Homebrew",
         "apps.sort.size": "По размеру", "apps.sort.unused": "Давно не открывались",
         "theme.systemShort": "Авто",
         "ctx.showInFinder": "Показать в Finder", "ctx.copyPath": "Скопировать путь",
@@ -65,6 +66,13 @@ final class L10n {
         "settings.configure": "Настроить",
         "perm.granted": "выдано", "perm.denied": "отклонено", "perm.unknown": "не запрошено",
         "settings.updates": "Обновления",
+        "settings.notifications": "Уведомления",
+        "settings.notifications.desc": "Системные уведомления и бейдж на иконке в Dock",
+        "settings.ntf.updates": "О новых версиях",
+        "settings.ntf.cleanable": "Когда накопится мусор (от 2 ГБ)",
+        "ntf.update.title": "Доступна версия %@", "ntf.update.body": "Откройте Mac Cleaner, чтобы обновиться",
+        "ntf.cleanable.title": "Пора почистить Mac",
+        "ntf.cleanable.body": "Накопилось %@ мусора — кэши, логи, Корзина. Освободить?",
         "settings.checkUpdates": "Проверить обновления",
         "settings.latestVersion": "У вас последняя версия",
         "upd.checking": "Проверяю…", "upd.available": "Доступна %@",
@@ -253,6 +261,13 @@ final class L10n {
         "mon.swap": "Подкачка: %@",
         "mon.charging": "заряжается", "mon.discharging": "от батареи",
         "mon.noBattery": "Батареи нет — питание от сети",
+        "mon.health": "Здоровье: %d%%",
+        "mon.cyclesCount": "циклов: %d из ~%d",
+        "mon.cond.good": "Отличное",
+        "mon.cond.worn": "Нормальное",
+        "mon.cond.service": "Рекомендуется обслуживание",
+        "mon.buds": "Л %d%% · П %d%%",
+        "mon.case": "Кейс %d%%",
         "mon.thermal.nominal": "Нормальный",
         "mon.thermal.fair": "Умеренный",
         "mon.thermal.serious": "Высокий — Mac замедляется",
@@ -302,6 +317,7 @@ final class L10n {
         "misc.selected": "Selected", "misc.toTrashNote": "Files go to the Trash first",
         "theme.light": "Light", "theme.dark": "Dark", "theme.system": "System",
         "apps.unused": "Unused for 6+ mo: %d · %@",
+        "apps.kind.ios": "iOS", "apps.kind.web": "Web app", "apps.kind.cask": "Homebrew",
         "apps.sort.size": "By size", "apps.sort.unused": "Longest unused",
         "theme.systemShort": "Auto",
         "ctx.showInFinder": "Show in Finder", "ctx.copyPath": "Copy Path",
@@ -319,6 +335,13 @@ final class L10n {
         "settings.configure": "Configure",
         "perm.granted": "granted", "perm.denied": "denied", "perm.unknown": "not asked",
         "settings.updates": "Updates",
+        "settings.notifications": "Notifications",
+        "settings.notifications.desc": "System notifications and a Dock icon badge",
+        "settings.ntf.updates": "New versions",
+        "settings.ntf.cleanable": "When junk piles up (2+ GB)",
+        "ntf.update.title": "Version %@ is available", "ntf.update.body": "Open Mac Cleaner to update",
+        "ntf.cleanable.title": "Time to clean your Mac",
+        "ntf.cleanable.body": "%@ of junk has piled up — caches, logs, Trash. Free it up?",
         "settings.checkUpdates": "Check for updates",
         "settings.latestVersion": "You're up to date",
         "upd.checking": "Checking…", "upd.available": "%@ available",
@@ -507,6 +530,13 @@ final class L10n {
         "mon.swap": "Swap: %@",
         "mon.charging": "charging", "mon.discharging": "on battery",
         "mon.noBattery": "No battery — running on AC power",
+        "mon.health": "Health: %d%%",
+        "mon.cyclesCount": "cycles: %d of ~%d",
+        "mon.cond.good": "Excellent",
+        "mon.cond.worn": "Normal",
+        "mon.cond.service": "Service recommended",
+        "mon.buds": "L %d%% · R %d%%",
+        "mon.case": "Case %d%%",
         "mon.thermal.nominal": "Nominal",
         "mon.thermal.fair": "Fair",
         "mon.thermal.serious": "High — your Mac is throttling",
@@ -693,6 +723,21 @@ final class DupeScanState {
 
 // MARK: - Приложения
 
+/// Откуда взялось приложение: обычное, iOS-версия, веб-приложение Safari, Homebrew
+enum AppKind: String {
+    case regular, ios, web, cask
+
+    /// Ключ локализации бейджа (nil — бейдж не показываем)
+    var titleKey: String? {
+        switch self {
+        case .regular: return nil
+        case .ios: return "apps.kind.ios"
+        case .web: return "apps.kind.web"
+        case .cask: return "apps.kind.cask"
+        }
+    }
+}
+
 struct AppEntry: Identifiable, Hashable {
     let id = UUID()
     let url: URL
@@ -702,6 +747,8 @@ struct AppEntry: Identifiable, Hashable {
     var icon: NSImage? = nil
     /// Дата последнего запуска (Spotlight kMDItemLastUsedDate, fallback — access time)
     var lastUsed: Date? = nil
+    /// Откуда приложение: обычное / iOS / веб-приложение Safari / Homebrew
+    var kind: AppKind = .regular
 
     func hash(into hasher: inout Hasher) { hasher.combine(url) }
     static func == (a: AppEntry, b: AppEntry) -> Bool { a.url == b.url }
@@ -932,6 +979,16 @@ final class CleanerViewModel {
         for window in NSApp.windows {
             window.appearance = appearance
         }
+    }
+
+    /// Уведомление о выходе новой версии (бейдж Dock показывается независимо)
+    var notifyUpdates: Bool = UserDefaults.standard.object(forKey: "notifyUpdates") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(notifyUpdates, forKey: "notifyUpdates") }
+    }
+
+    /// Умное напоминание «накопилось X ГБ мусора»
+    var notifyCleanable: Bool = UserDefaults.standard.object(forKey: "notifyCleanable") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(notifyCleanable, forKey: "notifyCleanable") }
     }
 
     /// Иконка со свободным местом в меню-баре (по умолчанию включена)

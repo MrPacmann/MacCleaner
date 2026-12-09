@@ -955,7 +955,16 @@ struct AppRow: View {
                 FileIconView(name: app.name, isDir: false, size: 36)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(app.name).font(.callout.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(app.name).font(.callout.weight(.medium))
+                    if let kindKey = app.kind.titleKey {
+                        Text(L10n.shared.t(kindKey))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                    }
+                }
                 Text(app.url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let note = app.lastUsedNote {
                     Text(note)
@@ -1887,6 +1896,46 @@ struct SettingsView: View {
                         updateAction
                     }
                     .padding(16)
+                }
+
+                // Уведомления
+                Card {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "bell.badge", color: Color(red: 0.95, green: 0.65, blue: 0.78), size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.shared.t("settings.notifications")).font(.callout.weight(.semibold))
+                                Text(L10n.shared.t("settings.notifications.desc"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(16)
+                        Divider()
+                        HStack {
+                            Text(L10n.shared.t("settings.ntf.updates"))
+                                .font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.notifyUpdates },
+                                set: { model.notifyUpdates = $0 }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        Divider()
+                        HStack {
+                            Text(L10n.shared.t("settings.ntf.cleanable"))
+                                .font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.notifyCleanable },
+                                set: { model.notifyCleanable = $0 }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
                 }
 
                 // О приложении

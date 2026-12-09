@@ -63,6 +63,15 @@ final class UpdateChecker {
                 .flatMap(URL.init)
             state = Self.isNewer(latest, than: currentVersion)
                 ? .available(version: latest) : .current
+            // Уведомление и бейдж Dock о новой версии; снять бейдж, если мы актуальны
+            switch state {
+            case .available(let version):
+                NotificationManager.shared.notifyUpdate(version: version)
+            case .current:
+                NotificationManager.shared.clearUpdateBadge()
+            default:
+                break
+            }
         } catch {
             state = silent ? .idle : .failed
         }

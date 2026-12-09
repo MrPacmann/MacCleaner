@@ -930,6 +930,13 @@ enum Scanner {
                 found.append(url)
             }
         }
+        // Токены установленных Homebrew-cask'ов (читаем один раз на весь список)
+        var caskTokens = Set<String>()
+        for caskroom in ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] {
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: caskroom) {
+                for n in names { caskTokens.insert(n.lowercased()) }
+            }
+        }
         let apps = await mapLimit(found, 6) { url -> AppEntry? in
             let bundle = Bundle(url: url)
             let name = (bundle?.infoDictionary?["CFBundleDisplayName"] as? String)
@@ -937,14 +944,29 @@ enum Scanner {
                 ?? url.deletingPathExtension().lastPathComponent
             let bundleID = bundle?.bundleIdentifier ?? ""
             // Системные приложения Apple не трогаем
-            if bundleID.hasPrefix("com.apple.") { return nil }
+            if bundleID.hasPrefix("com.apple.") && !bundleID.hasPrefix("com.apple.Safari.WebApp") { return nil }
             let size = await duSize(url.path)
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             // Когда приложение запускали в последний раз (данные Spotlight)
             let lastUsed = (NSMetadataItem(url: url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date)
                 ?? (try? url.resourceValues(forKeys: [.contentAccessDateKey]))?.contentAccessDate
+            // Тип приложения: iOS (внутри бандла папка Wrapper), веб-приложение Safari,
+            // Homebrew cask (совпадение имени с токеном в Caskroom)
+            var kind: AppKind = .regular
+            if FileManager.default.fileExists(atPath: url.path + "/Wrapper") {
+                kind = .ios
+            } else if bundleID.hasPrefix("com.apple.Safari.WebApp") {
+                kind = .web
+            } else {
+                let key = name.lowercased()
+                let hyphen = key.replacingOccurrences(of: " ", with: "-")
+                let collapsed = key.replacingOccurrences(of: " ", with: "")
+                if caskTokens.contains(hyphen) || caskTokens.contains(collapsed) {
+                    kind = .cask
+                }
+            }
             return AppEntry(url: url, name: name, bundleID: bundleID, size: size, icon: icon,
-                            lastUsed: lastUsed)
+                            lastUsed: lastUsed, kind: kind)
         }
         return apps.sorted { $0.size > $1.size }
     }

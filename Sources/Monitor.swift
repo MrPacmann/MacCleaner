@@ -1,7 +1,9 @@
 import Foundation
 import SwiftUI
 import Darwin
+import IOKit
 import IOKit.ps
+import IOBluetooth
 
 // MARK: - Мониторинг железа (CPU, память, батарея, нагрев)
 //
@@ -9,6 +11,28 @@ import IOKit.ps
 // Точная температура и обороты вентиляторов на Apple Silicon без прав
 // администратора недоступны — вместо градусов показываем «тепловое давление»
 // системы (ProcessInfo.thermalState): так же честно оценивает нагрев сама macOS.
+
+/// Заряд Bluetooth-устройства (наушники, мышь, клавиатура)
+struct BTBattery: Identifiable {
+    var id: String { name }
+    let name: String
+    /// Единый заряд в % (мыши, клавиатуры); 0 — устройство его не отдаёт
+    let single: Int
+    /// AirPods и подобные: левый / правый наушник (nil — нет данных)
+    let left: Int?
+    let right: Int?
+
+    var icon: String {
+        let n = name.lowercased()
+        if n.contains("airpods") { return n.contains("pro") ? "airpodspro" : "airpods" }
+        if n.contains("beats") || n.contains("headphone") { return "headphones" }
+        if n.contains("mouse") { return "magicmouse" }
+        if n.contains("keyboard") { return "keyboard" }
+        if n.contains("trackpad") { return "hand.point.up.left" }
+        if n.contains("controller") { return "gamecontroller" }
+        return "antenna.radiowaves.left.and.right"
+    }
+}
 
 @MainActor
 @Observable
@@ -24,6 +48,12 @@ final class MonitorState {
     var hasBattery: Bool = false
     var batteryLevel: Int = 0                // %
     var batteryCharging: Bool = false
+    /// Число циклов перезарядки (AppleSmartBattery.CycleCount). nil — не прочиталось
+    var batteryCycles: Int? = nil
+    /// Максимальная ёмкость сейчас, % от заводской (AppleSmartBattery.MaxCapacity)
+    var batteryHealth: Int? = nil
+    /// Проектный ресурс в циклах (DesignCycleCount9C, обычно 1000)
+    var batteryDesignCycles: Int? = nil
 
     var thermal: ProcessInfo.ThermalState = .nominal
     var uptime: TimeInterval = 0
@@ -39,6 +69,8 @@ final class MonitorState {
     var countryFlag: String? = nil
     /// Размер Корзины (считается редко — du по большой Корзине медленный)
     var trashSize: UInt64? = nil
+    /// Заряд подключённых Bluetooth-устройств (AirPods, мышь, клавиатура)
+    var btDevices: [BTBattery] = []
     private var tick = 0
 
     let macOSVersion: String = ProcessInfo.processInfo.operatingSystemVersionString
@@ -72,6 +104,19 @@ final class MonitorState {
         hasBattery = batt.hasBattery
         batteryLevel = batt.level
         batteryCharging = batt.charging
+        if batt.hasBattery {
+            // Здоровье батареи меняется медленно — читаем раз в минуту
+            if tick % 30 == 0 || batteryHealth == nil {
+                let health = Self.batteryHealthInfo()
+                batteryCycles = health.cycles
+                batteryHealth = health.health
+                batteryDesignCycles = health.designCycles
+            }
+        } else {
+            batteryCycles = nil
+            batteryHealth = nil
+            batteryDesignCycles = nil
+        }
         thermal = ProcessInfo.processInfo.thermalState
         uptime = ProcessInfo.processInfo.systemUptime
         let caps = Scanner.volumeCapacities()
@@ -89,6 +134,11 @@ final class MonitorState {
                 let size = await Scanner.duSize(Scanner.trashDir)
                 self?.trashSize = size > 0 ? size : nil
             }
+        }
+        // Bluetooth-устройства — каждые 10 секунд (подключённые наушники
+        // хочется видеть быстро, но опрашивать каждый тик незачем)
+        if tick % 5 == 1 {
+            btDevices = Self.bluetoothBatteries()
         }
     }
 
@@ -270,6 +320,51 @@ final class MonitorState {
         return (0, false, false)
     }
 
+    /// Здоровье батареи из сервиса AppleSmartBattery (IOKit):
+    /// циклы, максимальная ёмкость в % от заводской и проектный ресурс циклов.
+    private static func batteryHealthInfo() -> (cycles: Int?, health: Int?, designCycles: Int?) {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault,
+                                                  IOServiceMatching("AppleSmartBattery"))
+        guard service != IO_OBJECT_NULL else { return (nil, nil, nil) }
+        defer { IOObjectRelease(service) }
+        var propsRef: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &propsRef,
+                                                kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let props = propsRef?.takeRetainedValue() as? [String: Any]
+        else { return (nil, nil, nil) }
+        let cycles = (props["CycleCount"] as? NSNumber)?.intValue
+        let health = (props["MaxCapacity"] as? NSNumber)?.intValue
+        let design = (props["DesignCycleCount9C"] as? NSNumber)?.intValue
+        return (cycles, health, design)
+    }
+
+    /// Заряды сопряжённых Bluetooth-устройств (только подключённые сейчас).
+    /// Свойства batteryPercent* Apple убрала из публичных заголовков SDK,
+    /// но на уровне рантайма они есть — читаем через Key-Value Coding.
+    private static func bluetoothBatteries() -> [BTBattery] {
+        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return [] }
+        func pct(_ device: IOBluetoothDevice, _ key: String) -> Int? {
+            guard device.responds(to: Selector(key)),
+                  let v = device.value(forKey: key) as? NSNumber else { return nil }
+            let f = v.floatValue
+            guard f > 0 else { return nil }
+            // Одни устройства отдают долю (0…1), другие — сразу проценты (0…100)
+            let percent = f > 1.5 ? f : f * 100
+            return min(100, Int(Double(percent).rounded()))
+        }
+        var result: [BTBattery] = []
+        for d in paired where d.isConnected() {
+            let single = pct(d, "batteryPercentSingle") ?? pct(d, "batteryPercent") ?? 0
+            let left = pct(d, "batteryPercentLeft")
+            let right = pct(d, "batteryPercentRight")
+            // Устройство не сообщает о батарее вообще — не показываем
+            if single == 0, left == nil, right == nil { continue }
+            result.append(BTBattery(name: d.name ?? "Bluetooth",
+                                    single: single, left: left, right: right))
+        }
+        return result.sorted { $0.name < $1.name }
+    }
+
     private static func sysctlString(_ name: String) -> String {
         var size = 0
         sysctlbyname(name, nil, &size, nil, 0)
@@ -299,6 +394,24 @@ final class MonitorState {
         case .critical: return Theme.danger
         @unknown default: return .secondary
         }
+    }
+
+    /// Износ батареи в % (сколько ёмкости потеряно от заводской)
+    var batteryWear: Int? { batteryHealth.map { max(0, 100 - $0) } }
+
+    /// Ключ локализации состояния батареи по остаточной ёмкости
+    var batteryConditionKey: String? {
+        guard let h = batteryHealth else { return nil }
+        if h >= 90 { return "mon.cond.good" }
+        if h >= 80 { return "mon.cond.worn" }
+        return "mon.cond.service"
+    }
+
+    var batteryConditionColor: Color {
+        guard let h = batteryHealth else { return .secondary }
+        if h >= 90 { return Theme.success }
+        if h >= 80 { return Color(red: 0.93, green: 0.70, blue: 0.40) }
+        return Theme.danger
     }
 
     var uptimeText: String {
@@ -416,10 +529,50 @@ struct MonitorView: View {
                         color: Color(red: 0.86, green: 0.89, blue: 0.45))
                 Text(L10n.shared.t(model.monitor.batteryCharging ? "mon.charging" : "mon.discharging"))
                     .font(.caption).foregroundStyle(.secondary)
-            } else {
+                if let health = model.monitor.batteryHealth,
+                   let condKey = model.monitor.batteryConditionKey {
+                    MiniBar(value: Double(health) / 100,
+                            color: model.monitor.batteryConditionColor)
+                    Text(L10n.shared.f("mon.health", health))
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text(L10n.shared.t(condKey))
+                            .foregroundStyle(model.monitor.batteryConditionColor)
+                        if let cycles = model.monitor.batteryCycles {
+                            Text("·")
+                            Text(L10n.shared.f("mon.cyclesCount", cycles,
+                                               model.monitor.batteryDesignCycles ?? 1000))
+                        }
+                    }
+                    .font(.caption2)
+                }
+            } else if model.monitor.btDevices.isEmpty {
                 Text(L10n.shared.t("mon.noBattery"))
                     .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.vertical, 8)
+            }
+            if !model.monitor.btDevices.isEmpty {
+                if model.monitor.hasBattery { Divider().padding(.vertical, 2) }
+                ForEach(model.monitor.btDevices) { dev in
+                    HStack(spacing: 8) {
+                        Image(systemName: dev.icon)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text(dev.name)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        if let left = dev.left, let right = dev.right {
+                            Text(L10n.shared.f("mon.buds", left, right))
+                        } else if dev.single > 0 {
+                            Text("\(dev.single)%")
+                        }
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
             }
         }
     }

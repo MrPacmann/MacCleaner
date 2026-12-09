@@ -103,6 +103,15 @@ final class MenuBarController: NSObject {
         pop.contentViewController = NSHostingController(rootView: MenuBarPanelView(monitor: monitor))
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover = pop
+        // Без этого панель не появляется, когда активно полноэкранное приложение:
+        // окно поповера рождается на «своём» Space и сидит там невидимым.
+        // canJoinAllSpaces + fullScreenAuxiliary разрешают показ поверх fullscreen.
+        DispatchQueue.main.async {
+            if let w = pop.contentViewController?.view.window {
+                w.collectionBehavior.insert(.canJoinAllSpaces)
+                w.collectionBehavior.insert(.fullScreenAuxiliary)
+            }
+        }
         // При открытии — свежие метрики и внешний IP сразу, без ожидания тика
         monitor.refresh()
         monitor.refreshPublicIPNow()
@@ -123,11 +132,27 @@ final class MenuBarController: NSObject {
 
     func openApp() {
         closePopover()
-        NSApp.activate(ignoringOtherApps: true)
-        if let w = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) {
-            w.deminiaturize(nil)
+        guard let w = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else {
+            // Окна вообще нет (не должно случаться — окно не освобождается)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        if !w.isVisible {
+            // Окно было закрыто (красная кнопка) и живёт на другом Space.
+            // moveToActiveSpace при показе притаскивает его на текущий рабочий
+            // стол — иначе из полноэкранного приложения активация проходила
+            // «впустую»: окно оставалось невидимым на своём Space.
+            let cb = w.collectionBehavior
+            w.collectionBehavior = cb.union(.moveToActiveSpace)
+            w.center()
+            w.makeKeyAndOrderFront(nil)
+            w.collectionBehavior = cb
+        } else {
             w.makeKeyAndOrderFront(nil)
         }
+        // Активируем после показа окна: macOS переключит Space на окно
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func quitApp() {
@@ -311,12 +336,25 @@ struct PanelSection<Content: View>: View {
 
 // MARK: - Захват главного окна (чтобы меню-бар мог его переоткрыть)
 
+/// Крестик прячет окно вместо уничтожения: переоткрытие из Dock и меню-бара
+/// тогда сводится к makeKeyAndOrderFront и работает всегда (в том числе
+/// из полноэкранных Space). Состояние окна и сканирований сохраняется.
+final class WindowCloseGuard: NSObject, NSWindowDelegate {
+    static let shared = WindowCloseGuard()
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)   // прячем, но не разрушаем
+        return false
+    }
+}
+
 struct WindowAccessor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
             guard let window = view.window else { return }
             window.isReleasedWhenClosed = false
+            window.delegate = WindowCloseGuard.shared
             MenuBarController.shared.mainWindow = window
         }
         return view

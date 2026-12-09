@@ -4,6 +4,7 @@ import AppKit
 @main
 struct MacCleanerApp: App {
     @State private var model = CleanerViewModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup {
@@ -148,6 +149,25 @@ struct ContentView: View {
         case .monitor: MonitorView()
         case .settings: SettingsView()
         }
+    }
+}
+
+// MARK: - Делегат приложения
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationManager.shared.setup()
+    }
+
+    /// Клик по иконке в Dock (или «Открыть» из её меню), когда окна не видно.
+    /// Без этого переоткрытие работало через раз: SwiftUI WindowGroup не всегда
+    /// сама поднимает закрытое окно, особенно в режиме агента без Dock-иконки.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            MenuBarController.shared.openApp()
+            return false   // окно показали сами — дублировать не нужно
+        }
+        return true
     }
 }
 
