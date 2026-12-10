@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 import AppKit
+import ServiceManagement
 
 // MARK: - Локализация (RU / EN)
 
@@ -297,6 +298,7 @@ final class L10n {
         "stn.body": "Остались служебные файлы: %d шт. · %@ — дочистить?",
         "uninst.leftovers.t": "Дочистить остатки «%@»?",
         "settings.ntf.sentinel": "Остатки приложений в Корзине",
+        "settings.launchAtLogin": "Запускать при входе в систему",
     ]
 
     static let en: [String: String] = [
@@ -573,6 +575,7 @@ final class L10n {
         "stn.body": "Leftover files found: %d items · %@ — clean them up?",
         "uninst.leftovers.t": "Clean up %@ leftovers?",
         "settings.ntf.sentinel": "Leftovers of trashed apps",
+        "settings.launchAtLogin": "Launch at login",
     ]
 }
 
@@ -1018,6 +1021,18 @@ final class CleanerViewModel {
     /// Имена .app (Foo.app), которые пользователь удалил через MacCleaner в этой сессии —
     /// Sentinel их пропускает (остатки мы уже предложили в листе удаления)
     var recentlyTrashedApps: Set<String> = []
+
+    /// Автозапуск при входе в систему (SMAppService — тот же механизм,
+    /// что у «Объектов входа» в Системных настройках). Состояние читается из системы.
+    var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
+        didSet {
+            if launchAtLogin {
+                try? SMAppService.mainApp.register()
+            } else {
+                try? SMAppService.mainApp.unregister()
+            }
+        }
+    }
 
     /// Иконка со свободным местом в меню-баре (по умолчанию включена)
     var menuBarEnabled: Bool = UserDefaults.standard.object(forKey: "menuBarEnabled") as? Bool ?? true {

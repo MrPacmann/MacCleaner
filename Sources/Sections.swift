@@ -1829,6 +1829,17 @@ struct SettingsView: View {
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                         }
+                        Divider()
+                        HStack {
+                            Text(L10n.shared.t("settings.launchAtLogin"))
+                                .font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { model.launchAtLogin },
+                                set: { model.launchAtLogin = $0 }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
                     }
                     .padding(16)
                 }
