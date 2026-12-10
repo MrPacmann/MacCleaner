@@ -144,6 +144,7 @@ struct ContentView: View {
         case .junk: JunkView()
         case .startup: StartupView()
         case .extensions: ExtensionsView()
+        case .privacyAudit: PrivacyAuditView()
         case .trash: TrashView()
         case .history: HistoryView()
         case .monitor: MonitorView()

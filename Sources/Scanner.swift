@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import CryptoKit
 import UniformTypeIdentifiers
+import SQLite3
 
 struct ScanResult {
     var items: [CleanItem]
@@ -1188,5 +1189,126 @@ enum Scanner {
             index = end
         }
         return result
+    }
+}
+
+// MARK: - Аудит разрешений (TCC)
+
+/// Одна выданная привилегия: приложение + тип доступа
+struct AuditEntry: Identifiable, Hashable {
+    var id: String { service + "|" + client }
+    let service: String    // kTCCService…
+    let client: String     // bundle id или путь
+    let name: String
+    var icon: NSImage? = nil
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    static func == (a: AuditEntry, b: AuditEntry) -> Bool { a.id == b.id }
+}
+
+/// Описание категории доступа (порядок массива = порядок в интерфейсе)
+struct TCCServiceInfo: Identifiable {
+    let id: String         // kTCCService…
+    let titleKey: String
+    let icon: String
+    let pane: String       // панель «Конфиденциальность и безопасность»
+}
+
+extension Scanner {
+
+    /// Категории, которые показываем в аудите
+    static let privacyServices: [TCCServiceInfo] = [
+        TCCServiceInfo(id: "kTCCServiceSystemPolicyAllFiles", titleKey: "pa.allfiles",
+                       icon: "internaldrive", pane: "Privacy_AllFiles"),
+        TCCServiceInfo(id: "kTCCServiceAccessibility", titleKey: "pa.accessibility",
+                       icon: "accessibility", pane: "Privacy_Accessibility"),
+        TCCServiceInfo(id: "kTCCServiceScreenCapture", titleKey: "pa.screen",
+                       icon: "display", pane: "Privacy_ScreenCapture"),
+        TCCServiceInfo(id: "kTCCServiceCamera", titleKey: "pa.camera",
+                       icon: "camera", pane: "Privacy_Camera"),
+        TCCServiceInfo(id: "kTCCServiceMicrophone", titleKey: "pa.microphone",
+                       icon: "mic", pane: "Privacy_Microphone"),
+        TCCServiceInfo(id: "kTCCServiceListenEvent", titleKey: "pa.input",
+                       icon: "keyboard", pane: "Privacy_ListenEvent"),
+        TCCServiceInfo(id: "kTCCServicePhotos", titleKey: "pa.photos",
+                       icon: "photo", pane: "Privacy_Photos"),
+        TCCServiceInfo(id: "kTCCServiceMediaLibrary", titleKey: "pa.media",
+                       icon: "music.note", pane: "Privacy_MediaLibrary"),
+        TCCServiceInfo(id: "kTCCServiceAddressBook", titleKey: "pa.contacts",
+                       icon: "person.crop.rectangle", pane: "Privacy_Contacts"),
+        TCCServiceInfo(id: "kTCCServiceCalendar", titleKey: "pa.calendars",
+                       icon: "calendar", pane: "Privacy_Calendars"),
+        TCCServiceInfo(id: "kTCCServiceReminders", titleKey: "pa.reminders",
+                       icon: "checklist", pane: "Privacy_Reminders"),
+        TCCServiceInfo(id: "kTCCServiceAppleEvents", titleKey: "pa.automation",
+                       icon: "gearshape.arrow.triangle.2.circlepath", pane: "Privacy_Automation"),
+    ]
+
+    /// Читает системную и пользовательскую базы TCC и возвращает
+    /// выданные (allowed) разрешения по известным категориям.
+    /// denied = true, если обе базы не прочитались (нет полного доступа к диску).
+    static func scanPrivacyAudit() async -> (entries: [AuditEntry], denied: Bool) {
+        await Task.detached(priority: .userInitiated) {
+            let wanted = Set(privacyServices.map { $0.id })
+            let dbPaths = [
+                home + "/Library/Application Support/com.apple.TCC/TCC.db",
+                "/Library/Application Support/com.apple.TCC/TCC.db",
+            ]
+            var raw: [(service: String, client: String, type: Int32)] = []
+            var seen = Set<String>()
+            var anyRead = false
+
+            for path in dbPaths {
+                var db: OpaquePointer?
+                guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { continue }
+                anyRead = true
+                var stmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "SELECT service, client, client_type, auth_value FROM access",
+                                      -1, &stmt, nil) == SQLITE_OK {
+                    while sqlite3_step(stmt) == SQLITE_ROW {
+                        guard let s = sqlite3_column_text(stmt, 0),
+                              let c = sqlite3_column_text(stmt, 1) else { continue }
+                        let service = String(cString: s)
+                        let auth = sqlite3_column_int(stmt, 3)
+                        // 2 — разрешено, 3 — разрешено ограниченно (например, выбранные фото)
+                        guard wanted.contains(service), auth == 2 || auth == 3 else { continue }
+                        let client = String(cString: c)
+                        guard seen.insert(service + "|" + client).inserted else { continue }
+                        raw.append((service, client, sqlite3_column_int(stmt, 2)))
+                    }
+                }
+                sqlite3_finalize(stmt)
+                sqlite3_close(db)
+            }
+
+            let entries: [AuditEntry] = raw.map { item in
+                var name = item.client
+                var icon: NSImage? = nil
+                var appURL: URL? = nil
+                if item.type == 0 {
+                    // bundle id — ищем установленное приложение
+                    appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: item.client)
+                } else {
+                    // путь к исполняемому файлу — берём его .app-родителя
+                    var url = URL(fileURLWithPath: item.client)
+                    while url.pathExtension != "app" && url.path != "/" {
+                        url = url.deletingLastPathComponent()
+                    }
+                    if url.pathExtension == "app" { appURL = url }
+                }
+                if let appURL {
+                    if let bundle = Bundle(url: appURL) {
+                        name = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
+                            ?? (bundle.infoDictionary?["CFBundleName"] as? String)
+                            ?? appURL.deletingPathExtension().lastPathComponent
+                    } else {
+                        name = appURL.deletingPathExtension().lastPathComponent
+                    }
+                    icon = NSWorkspace.shared.icon(forFile: appURL.path)
+                }
+                return AuditEntry(service: item.service, client: item.client, name: name, icon: icon)
+            }
+            return (entries, !anyRead)
+        }.value
     }
 }

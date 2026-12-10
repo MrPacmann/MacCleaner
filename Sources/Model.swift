@@ -299,6 +299,22 @@ final class L10n {
         "uninst.leftovers.t": "Дочистить остатки «%@»?",
         "settings.ntf.sentinel": "Остатки приложений в Корзине",
         "settings.launchAtLogin": "Запускать при входе в систему",
+        "sec.privacyaudit": "Аудит разрешений",
+        "sub.privacyaudit": "Кто имеет доступ к камере, микрофону, диску и другим данным.",
+        "pa.allfiles": "Полный доступ к диску", "pa.accessibility": "Универсальный доступ",
+        "pa.screen": "Запись экрана", "pa.camera": "Камера", "pa.microphone": "Микрофон",
+        "pa.input": "Мониторинг ввода", "pa.photos": "Фото",
+        "pa.media": "Медиатека и Apple Music", "pa.contacts": "Контакты",
+        "pa.calendars": "Календари", "pa.reminders": "Напоминания",
+        "pa.automation": "Автоматизация",
+        "pa.banner.t": "Разрешения меняются в Системных настройках",
+        "pa.banner.s": "Здесь — только просмотр. Кнопка «Настроить» открывает нужный раздел «Конфиденциальность и безопасность».",
+        "pa.denied.t": "Нужен полный доступ к диску",
+        "pa.denied.s": "Без него macOS не даёт прочитать системную базу разрешений (TCC).",
+        "pa.configure": "Настроить",
+        "pa.empty.t": "Разрешений не найдено",
+        "pa.empty.s": "Ни одно приложение не имеет доступа к известным категориям.",
+        "pa.footer": "%d приложений · %d категорий",
     ]
 
     static let en: [String: String] = [
@@ -576,6 +592,22 @@ final class L10n {
         "uninst.leftovers.t": "Clean up %@ leftovers?",
         "settings.ntf.sentinel": "Leftovers of trashed apps",
         "settings.launchAtLogin": "Launch at login",
+        "sec.privacyaudit": "Permissions Audit",
+        "sub.privacyaudit": "Who has access to your camera, microphone, disk and other data.",
+        "pa.allfiles": "Full Disk Access", "pa.accessibility": "Accessibility",
+        "pa.screen": "Screen Recording", "pa.camera": "Camera", "pa.microphone": "Microphone",
+        "pa.input": "Input Monitoring", "pa.photos": "Photos",
+        "pa.media": "Media & Apple Music", "pa.contacts": "Contacts",
+        "pa.calendars": "Calendars", "pa.reminders": "Reminders",
+        "pa.automation": "Automation",
+        "pa.banner.t": "Permissions are managed in System Settings",
+        "pa.banner.s": "This is a read-only view. “Configure” opens the right Privacy & Security pane.",
+        "pa.denied.t": "Full Disk Access required",
+        "pa.denied.s": "Without it macOS won't let us read the system permissions database (TCC).",
+        "pa.configure": "Configure",
+        "pa.empty.t": "No permissions found",
+        "pa.empty.s": "No app has access to any known category.",
+        "pa.footer": "%d apps · %d categories",
     ]
 }
 
@@ -843,6 +875,17 @@ final class ExtensionsState {
     var total: UInt64 { groups.reduce(0) { $0 + $1.total } }
 }
 
+// MARK: - Аудит разрешений
+
+@Observable
+final class PrivacyAuditState {
+    var status: ScanStatus = .idle
+    /// Только выданные разрешения, по известным категориям
+    var entries: [AuditEntry] = []
+    /// Обе базы TCC не прочитались — нет полного доступа к диску
+    var accessDenied = false
+}
+
 // MARK: - История
 
 struct HistoryEntry: Codable, Identifiable {
@@ -886,6 +929,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case junk = "Системный мусор"
     case startup = "Автозагрузка"
     case extensions = "Расширения"
+    case privacyAudit = "Аудит разрешений"
     case trash = "Корзина"
     case history = "История"
     case monitor = "Мониторинг"
@@ -904,6 +948,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .junk: return "archivebox"
         case .startup: return "bolt"
         case .extensions: return "puzzlepiece.extension"
+        case .privacyAudit: return "hand.raised.app"
         case .trash: return "trash"
         case .history: return "clock.arrow.circlepath"
         case .monitor: return "cpu"
@@ -924,6 +969,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .junk: return "sec.junk"
         case .startup: return "sec.startup"
         case .extensions: return "sec.extensions"
+        case .privacyAudit: return "sec.privacyaudit"
         case .trash: return "sec.trash"
         case .history: return "sec.history"
         case .monitor: return "sec.monitor"
@@ -947,7 +993,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .startup: return "9"
         case .trash: return "0"
         case .settings: return ","
-        case .extensions, .monitor, .history: return nil
+        case .extensions, .monitor, .history, .privacyAudit: return nil
         }
     }
 
@@ -1133,6 +1179,7 @@ final class CleanerViewModel {
     var appsState = AppsState()
     var startup = StartupState()
     var extensionsState = ExtensionsState()
+    var privacyAudit = PrivacyAuditState()
     var monitor = MonitorState()
     var history: [HistoryEntry] = []
     /// Снапшоты диска по итогам сканирований (старые — первые)
@@ -1409,6 +1456,16 @@ final class CleanerViewModel {
         extensionsState.groups = await Scanner.scanExtensions()
         for g in extensionsState.groups { index(g.items) }
         extensionsState.status = .done
+    }
+
+    // MARK: Аудит разрешений
+
+    func scanPrivacyAudit() async {
+        privacyAudit.status = .scanning
+        let result = await Scanner.scanPrivacyAudit()
+        privacyAudit.entries = result.entries
+        privacyAudit.accessDenied = result.denied
+        privacyAudit.status = .done
     }
 
     // MARK: Удаление (только через Корзину)

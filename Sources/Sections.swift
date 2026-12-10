@@ -2124,3 +2124,129 @@ struct LanguageSwitcher: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - Аудит разрешений
+
+struct PrivacyAuditView: View {
+    @Environment(CleanerViewModel.self) private var model
+
+    /// Группы по категориям в порядке каталога, пустые скрыты
+    var groups: [(info: TCCServiceInfo, entries: [AuditEntry])] {
+        Scanner.privacyServices.compactMap { info in
+            let list = model.privacyAudit.entries
+                .filter { $0.service == info.id }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            return list.isEmpty ? nil : (info, list)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .firstTextBaseline) {
+                    PageHeader(title: L10n.shared.t("sec.privacyaudit"),
+                               subtitle: L10n.shared.t("sub.privacyaudit"))
+                    Spacer()
+                    ScanButton(title: L10n.shared.t("btn.scan"),
+                               isScanning: model.privacyAudit.status == .scanning) {
+                        Task { await model.scanPrivacyAudit() }
+                    }
+                }
+
+                // Баннер-пояснение
+                HStack(spacing: 12) {
+                    IconTile(symbol: "hand.raised.app", color: Theme.accent, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.shared.t("pa.banner.t")).font(.callout.weight(.semibold))
+                        Text(L10n.shared.t("pa.banner.s"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.25)))
+
+                switch model.privacyAudit.status {
+                case .idle:
+                    EmptyState(icon: "hand.raised.app", iconColor: Theme.accent,
+                               title: L10n.shared.t("empty.pressScan"))
+                case .scanning:
+                    Card { HStack { ProgressView().controlSize(.small)
+                        Text(L10n.shared.t("misc.scanning")) }.padding(16) }
+                case .done where model.privacyAudit.accessDenied:
+                    // Нет полного доступа к диску — базу TCC не прочитать
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "lock.shield", color: Theme.danger, size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.shared.t("pa.denied.t")).font(.callout.weight(.semibold))
+                            Text(L10n.shared.t("pa.denied.s"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        GhostButton(title: L10n.shared.t("settings.configure")) {
+                            Permissions.openSettings(pane: "Privacy_AllFiles")
+                        }
+                    }
+                    .padding(14)
+                    .background(Theme.danger.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.danger.opacity(0.25)))
+                case .done where groups.isEmpty:
+                    EmptyState(icon: "checkmark.shield",
+                               title: L10n.shared.t("pa.empty.t"),
+                               subtitle: L10n.shared.t("pa.empty.s"))
+                case .done:
+                    ForEach(groups, id: \.info.id) { group in
+                        Card {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 10) {
+                                    IconTile(symbol: group.info.icon, color: Theme.accent, size: 32)
+                                    Text(L10n.shared.t(group.info.titleKey))
+                                        .font(.callout.weight(.semibold))
+                                    Text("\(group.entries.count)")
+                                        .badgeStyle(color: Theme.accent)
+                                    Spacer()
+                                    GhostButton(title: L10n.shared.t("pa.configure")) {
+                                        Permissions.openSettings(pane: group.info.pane)
+                                    }
+                                }
+                                .padding(.bottom, 4)
+                                ForEach(group.entries) { entry in
+                                    HStack(spacing: 10) {
+                                        if let icon = entry.icon {
+                                            Image(nsImage: icon).resizable()
+                                                .frame(width: 26, height: 26)
+                                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                        } else {
+                                            Image(systemName: "app")
+                                                .frame(width: 26, height: 26)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(entry.name).font(.callout).lineLimit(1)
+                                        Spacer()
+                                        Text(entry.client)
+                                            .font(.caption2).foregroundStyle(.tertiary)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(Color.primary.opacity(0.04),
+                                                in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+                    Text(L10n.shared.f("pa.footer", model.privacyAudit.entries.count, groups.count))
+                        .font(.caption).foregroundStyle(.tertiary)
+                default:
+                    EmptyView()
+                }
+            }
+            .padding(24)
+            .padding(.bottom, 70)
+        }
+        .task {
+            if model.privacyAudit.status == .idle { await model.scanPrivacyAudit() }
+        }
+    }
+}
