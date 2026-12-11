@@ -245,6 +245,21 @@ struct MenuBarPanelView: View {
             } else {
                 Text(L10n.shared.t("mon.noBattery"))
             }
+            // Заряд подключённых Bluetooth-устройств (наушники, мышь, клавиатура)
+            ForEach(monitor.btDevices) { dev in
+                HStack(spacing: 6) {
+                    Image(systemName: dev.icon)
+                        .frame(width: 16, alignment: .center)
+                    Text(dev.name).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let l = dev.left, let r = dev.right {
+                        Text(L10n.shared.f("mon.buds", l, r))
+                    } else if dev.single > 0 {
+                        Text("\(dev.single)%")
+                    }
+                }
+                .padding(.top, 1)
+            }
             Text("\(L10n.shared.t("mon.thermal")): \(monitor.thermalTitle)")
         }
     }

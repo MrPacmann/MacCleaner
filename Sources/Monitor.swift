@@ -25,7 +25,8 @@ struct BTBattery: Identifiable {
     var icon: String {
         let n = name.lowercased()
         if n.contains("airpods") { return n.contains("pro") ? "airpodspro" : "airpods" }
-        if n.contains("beats") || n.contains("headphone") { return "headphones" }
+        if n.contains("buds") || n.contains("earbuds") { return "earbuds" }
+        if n.contains("beats") || n.contains("headphone") || n.contains("wh-") { return "headphones" }
         if n.contains("mouse") { return "magicmouse" }
         if n.contains("keyboard") { return "keyboard" }
         if n.contains("trackpad") { return "hand.point.up.left" }
@@ -341,6 +342,10 @@ final class MonitorState {
     /// Заряды сопряжённых Bluetooth-устройств (только подключённые сейчас).
     /// Свойства batteryPercent* Apple убрала из публичных заголовков SDK,
     /// но на уровне рантайма они есть — читаем через Key-Value Coding.
+    /// ВАЖНО: isConnected() врёт (false при реально подключённом устройстве),
+    /// поэтому фильтруем по самой батарее — bluetoothd обнуляет значения
+    /// у отключённых устройств. Дубли (LE + классическое сопряжение одного
+    /// устройства) схлопываем по адресу.
     private static func bluetoothBatteries() -> [BTBattery] {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return [] }
         func pct(_ device: IOBluetoothDevice, _ key: String) -> Int? {
@@ -353,12 +358,14 @@ final class MonitorState {
             return min(100, Int(Double(percent).rounded()))
         }
         var result: [BTBattery] = []
-        for d in paired where d.isConnected() {
+        var seenAddresses = Set<String>()
+        for d in paired {
             let single = pct(d, "batteryPercentSingle") ?? pct(d, "batteryPercent") ?? 0
             let left = pct(d, "batteryPercentLeft")
             let right = pct(d, "batteryPercentRight")
-            // Устройство не сообщает о батарее вообще — не показываем
+            // Устройство отключено или не сообщает о батарее — не показываем
             if single == 0, left == nil, right == nil { continue }
+            guard let addr = d.addressString, seenAddresses.insert(addr).inserted else { continue }
             result.append(BTBattery(name: d.name ?? "Bluetooth",
                                     single: single, left: left, right: right))
         }
