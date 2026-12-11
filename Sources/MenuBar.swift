@@ -88,7 +88,9 @@ final class MenuBarController: NSObject {
         animTickCount += 1
         guard let button = statusItem?.button else { return }
         let t = Date().timeIntervalSince(animStart)
-        button.image = iconStyle.image(t: t, cpu: monitor.cpuUsage)
+        button.image = iconStyle.image(t: t, cpu: monitor.cpuUsage,
+                                       battery: monitor.hasBattery ? monitor.batteryLevel : -1,
+                                       charging: monitor.batteryCharging)
     }
 
     @objc private func togglePopover() {
