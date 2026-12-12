@@ -131,7 +131,7 @@ enum Scanner {
             guard let vals = try? url.resourceValues(forKeys: Set(keys)),
                   vals.isDirectory == true else { continue }
             let p = url.path
-            let size = await duSize(p)
+            let size = await duSizeCached(p, mtime: vals.contentModificationDate)
             if size < 64 * 1024 { continue }
             // Имя устройства и дата — из Info.plist внутри бэкапа
             var device: String? = nil
@@ -159,7 +159,7 @@ enum Scanner {
             guard let vals = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
             let isDir = vals.isDirectory ?? false
             let size = isDir
-                ? await duSize(url.path)
+                ? await duSizeCached(url.path, mtime: vals.contentModificationDate)
                 : UInt64(vals.totalFileAllocatedSize ?? vals.fileSize ?? 0)
             if size < minSize { return nil }
             return CleanItem(path: url.path, name: url.lastPathComponent, size: size,
@@ -186,7 +186,7 @@ enum Scanner {
         var items: [CleanItem] = []
         for (path, name, note) in candidates {
             guard FileManager.default.fileExists(atPath: path) else { continue }
-            let size = await duSize(path)
+            let size = await duSizeCached(path)
             if size >= 64 * 1024 {
                 items.append(CleanItem(path: path, name: name, size: size, mtime: nil, isDir: true, note: note))
             }
@@ -211,7 +211,7 @@ enum Scanner {
             }
         }
         let items = await mapLimit(Array(found), 6) { p -> CleanItem? in
-            let size = await duSize(p)
+            let size = await duSizeCached(p)
             return CleanItem(path: p, name: p.replacingOccurrences(of: home, with: "~"),
                              size: size, mtime: nil, isDir: true,
                              note: "Восстанавливается командой npm install")
@@ -285,7 +285,7 @@ enum Scanner {
         }
         let notes = found
         let items = await mapLimit(Array(found.keys), 6) { p -> CleanItem? in
-            let size = await duSize(p)
+            let size = await duSizeCached(p)
             if size < 64 * 1024 { return nil }
             return CleanItem(path: p, name: p.replacingOccurrences(of: home, with: "~"),
                              size: size, mtime: nil, isDir: true,
@@ -305,7 +305,7 @@ enum Scanner {
                 at: URL(fileURLWithPath: vms), includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles]) {
                 for url in urls {
-                    let size = await duSize(url.path)
+                    let size = await duSizeCached(url.path)
                     if size >= 64 * 1024 {
                         items.append(CleanItem(path: url.path,
                                                name: "Виртуальный диск Docker (\(url.lastPathComponent))",
@@ -317,7 +317,7 @@ enum Scanner {
         }
         let group = home + "/Library/Group Containers/group.com.docker"
         if FileManager.default.fileExists(atPath: group) {
-            let size = await duSize(group)
+            let size = await duSizeCached(group)
             if size >= 64 * 1024 {
                 items.append(CleanItem(path: group, name: "Group Containers Docker",
                                        size: size, mtime: nil, isDir: true,
@@ -366,7 +366,7 @@ enum Scanner {
             guard fm.fileExists(atPath: p, isDirectory: &isDir) else { return nil }
             let size: UInt64
             if isDir.boolValue {
-                size = await duSize(p)  // .download — это пакеты-папки
+                size = await duSizeCached(p)  // .download — это пакеты-папки
             } else {
                 size = ((try? fm.attributesOfItem(atPath: p))?[.size] as? NSNumber)?.uint64Value ?? 0
             }
@@ -520,7 +520,7 @@ enum Scanner {
                       let dir = vdfValue("installdir", in: acf) else { continue }
                 let gamePath = lib + "/common/" + dir
                 guard fm.fileExists(atPath: gamePath) else { continue }
-                let size = await duSize(gamePath)
+                let size = await duSizeCached(gamePath)
                 guard size >= 64 * 1024 else { continue }
                 let name = vdfValue("name", in: acf) ?? dir
                 items.append(CleanItem(path: gamePath, name: name, size: size,
@@ -536,7 +536,7 @@ enum Scanner {
             for (sub, name, note) in junkDirs {
                 let p = lib + "/" + sub
                 guard fm.fileExists(atPath: p) else { continue }
-                let size = await duSize(p)
+                let size = await duSizeCached(p)
                 guard size >= 64 * 1024 else { continue }
                 items.append(CleanItem(path: p, name: name, size: size,
                                        mtime: nil, isDir: true, note: note))
@@ -548,7 +548,7 @@ enum Scanner {
         for (sub, name) in [("appcache", "Steam: appcache"), ("depotcache", "Steam: depotcache")] {
             let p = steamRoot + "/" + sub
             guard fm.fileExists(atPath: p) else { continue }
-            let size = await duSize(p)
+            let size = await duSizeCached(p)
             guard size >= 64 * 1024 else { continue }
             items.append(CleanItem(path: p, name: name, size: size,
                                    mtime: nil, isDir: true, note: cacheNote))
@@ -581,7 +581,7 @@ enum Scanner {
                 for url in urls {
                     let vals = try? url.resourceValues(forKeys: Set(keys))
                     let isDir = vals?.isDirectory ?? false
-                    let size = await duSize(url.path)
+                    let size = await duSizeCached(url.path, mtime: vals?.contentModificationDate)
                     items.append(CleanItem(path: url.path, name: url.lastPathComponent, size: size,
                                            mtime: vals?.contentModificationDate,
                                            isDir: isDir, note: nil))
@@ -654,12 +654,37 @@ enum Scanner {
 
     // MARK: - Глубокое сканирование (обзор + большие файлы + кандидаты на дубликаты)
 
+    /// Кэш «расширение → категория». UTType(filenameExtension:) + conforms(to:)
+    /// на каждый файл — самая горячая CPU-часть глубокого сканирования,
+    /// а уникальных расширений в тысячи раз меньше, чем файлов.
+    /// Потокобезопасно: classify зовётся из параллельных обходов.
+    private final class ClassifyCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var map: [String: FileCategory] = [:]
+        func category(for ext: String) -> FileCategory? {
+            lock.lock(); defer { lock.unlock() }
+            return map[ext]
+        }
+        func store(_ ext: String, _ cat: FileCategory) {
+            lock.lock(); map[ext] = cat; lock.unlock()
+        }
+    }
+    private static let classifyCache = ClassifyCache()
+
     static func classify(path: String, ext: String) -> FileCategory {
         let comps = path.lowercased()
         if comps.contains("/node_modules/") || comps.contains("/deriveddata/") ||
            comps.contains("/.build/") || comps.contains("/target/debug/") || comps.contains("/target/release/") {
             return .dev
         }
+        if let cached = classifyCache.category(for: ext) { return cached }
+        let cat = classifyByExtension(ext)
+        classifyCache.store(ext, cat)
+        return cat
+    }
+
+    /// Категория по расширению (результат кэшируется в classify)
+    private static func classifyByExtension(_ ext: String) -> FileCategory {
         guard let type = UTType(filenameExtension: ext) else { return .other }
         if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
         if type.conforms(to: .image) { return .images }
@@ -717,6 +742,27 @@ enum Scanner {
             func scanSubtree(root: URL, rootPath: String, mtime: TimeInterval) throws -> FolderMeta {
                 var meta = FolderMeta(mtime: mtime, size: 0, byCategory: [:],
                                       large: [], folderSizes: [:])
+
+                /// Вклад файла в карту диска: папки-предки глубины 2–3 от домашней.
+                /// Работает на Substring без аллокаций, ключ глубины 2 переиспользует
+                /// для глубины 3 (раньше на каждый файл: String() + split + 2× joined).
+                @inline(__always)
+                func addFolderSizes(path: String, size: UInt64, into folderSizes: inout [String: UInt64]) {
+                    let rel = path.dropFirst(home.count + 1)
+                    guard let slash1 = rel.firstIndex(of: "/") else { return }
+                    let comp0 = rel[..<slash1]
+                    let rest1 = rel[rel.index(after: slash1)...]
+                    if let slash2 = rest1.firstIndex(of: "/") {
+                        let key2 = "\(home)/\(comp0)/\(rest1[..<slash2])"
+                        folderSizes[key2, default: 0] &+= size
+                        let rest2 = rest1[rest1.index(after: slash2)...]
+                        let comp2 = rest2[..<(rest2.firstIndex(of: "/") ?? rest2.endIndex)]
+                        folderSizes["\(key2)/\(comp2)", default: 0] &+= size
+                    } else {
+                        folderSizes["\(home)/\(comp0)/\(rest1)", default: 0] &+= size
+                    }
+                }
+
                 guard let en = fm.enumerator(at: root, includingPropertiesForKeys: keys,
                                              options: [], errorHandler: { _, _ in true }) else {
                     return meta
@@ -735,12 +781,7 @@ enum Scanner {
                             meta.large.append(LargeFile(path: path, name: name, size: size,
                                                         access: nil, category: cat, isDir: true))
                             // Вклад папки в карту диска (глубины 2–3)
-                            let rel = String(path.dropFirst(home.count + 1))
-                            let comps = rel.split(separator: "/", omittingEmptySubsequences: true)
-                            for depth in 2...3 where comps.count >= depth {
-                                let key = home + "/" + comps.prefix(depth).joined(separator: "/")
-                                meta.folderSizes[key, default: 0] &+= size
-                            }
+                            addFolderSizes(path: path, size: size, into: &meta.folderSizes)
                             en.skipDescendants()
                         }
                         continue
@@ -751,12 +792,7 @@ enum Scanner {
                     meta.byCategory[cat, default: 0] &+= size
                     scanned += 1
                     // Карта диска: предки глубины 2–3 от домашней
-                    let rel = String(path.dropFirst(home.count + 1))
-                    let comps = rel.split(separator: "/", omittingEmptySubsequences: true)
-                    for depth in 2...3 where comps.count >= depth {
-                        let key = home + "/" + comps.prefix(depth).joined(separator: "/")
-                        meta.folderSizes[key, default: 0] &+= size
-                    }
+                    addFolderSizes(path: path, size: size, into: &meta.folderSizes)
                     if size >= 2 * 1024 * 1024 {
                         meta.large.append(LargeFile(path: path, name: url.lastPathComponent,
                                                     size: size, access: vals?.contentAccessDate,
@@ -891,30 +927,40 @@ enum Scanner {
         var bySize: [UInt64: [LargeFile]] = [:]
         for f in candidates where !isCloudPath(f.path) { bySize[f.size, default: []].append(f) }
         let sizeGroups = bySize.values.filter { $0.count > 1 }
-        // 2. Быстрый хэш
-        var byQuick: [String: [LargeFile]] = [:]
-        for group in sizeGroups {
-            for f in group {
-                if Task.isCancelled { return [] }
-                if let h = quickHash(f.path, size: f.size) {
-                    byQuick[h, default: []].append(f)
-                }
-            }
+        // 2. Быстрый хэш — параллельно: чтение 1–2 МБ с файла, SSD переваривает
+        // несколько таких чтений одновременно. Хэширование уносим в detached,
+        // чтобы не блокировать кооперативный пул потоков.
+        let quickJobs = sizeGroups.flatMap { $0 }
+        let quickResults = await mapLimit(quickJobs, 6) { f -> (LargeFile, String)? in
+            if Task.isCancelled { return nil }
+            let h = await Task.detached(priority: .userInitiated) {
+                quickHash(f.path, size: f.size)
+            }.value
+            guard let h else { return nil }
+            return (f, h)
         }
-        // 3. Полный хэш только у совпавших
+        if Task.isCancelled { return [] }
+        var byQuick: [String: [LargeFile]] = [:]
+        for (f, h) in quickResults { byQuick[h, default: []].append(f) }
+        // 3. Полный хэш только у совпавших — тоже параллельно (4 потока:
+        // файлы большие, сильнее грузить диск смысла нет)
+        let fullJobs = byQuick.values.filter { $0.count > 1 }.flatMap { $0 }
+        var sizeByPath: [String: UInt64] = [:]
+        for f in fullJobs { sizeByPath[f.path] = f.size }
+        let fullResults = await mapLimit(fullJobs, 4) { f -> (path: String, hash: String)? in
+            if Task.isCancelled { return nil }
+            let h = await Task.detached(priority: .userInitiated) {
+                fullHash(f.path)
+            }.value
+            guard let h else { return nil }
+            return (f.path, h)
+        }
+        if Task.isCancelled { return [] }
+        var byFull: [String: [String]] = [:]
+        for r in fullResults { byFull[r.hash, default: []].append(r.path) }
         var result: [DupeGroup] = []
-        for (_, group) in byQuick where group.count > 1 {
-            if Task.isCancelled { return [] }
-            var byFull: [String: [String]] = [:]
-            for f in group {
-                if Task.isCancelled { return [] }
-                if let h = fullHash(f.path) {
-                    byFull[h, default: []].append(f.path)
-                }
-            }
-            for (h, paths) in byFull where paths.count > 1 {
-                result.append(DupeGroup(hash: h, size: group[0].size, paths: paths.sorted()))
-            }
+        for (h, paths) in byFull where paths.count > 1 {
+            result.append(DupeGroup(hash: h, size: sizeByPath[paths[0]] ?? 0, paths: paths.sorted()))
         }
         return result.sorted { $0.waste > $1.waste }
     }
@@ -987,7 +1033,8 @@ enum Scanner {
     /// Остатки конкретного приложения (по bundle id и имени).
     static func findLeftovers(of app: AppEntry) async -> [CleanItem] {
         let tokens = leftoverTokens(name: app.name, bundleID: app.bundleID)
-        var items: [CleanItem] = []
+        // Сначала собираем кандидатов по именам (дёшево)…
+        var candidates: [(path: String, name: String, isDir: Bool)] = []
         for rel in appDataDirs {
             let dir = home + "/" + rel
             guard let urls = try? FileManager.default.contentsOfDirectory(
@@ -998,12 +1045,18 @@ enum Scanner {
                 if low.hasPrefix("com.apple.") { continue }
                 if tokens.contains(where: { low.contains($0) }) {
                     let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-                    let size = await duSize(url.path)
-                    items.append(CleanItem(path: url.path,
-                                           name: rel.replacingOccurrences(of: "Library/", with: "") + "/" + url.lastPathComponent,
-                                           size: size, mtime: nil, isDir: isDir, note: nil))
+                    candidates.append((url.path,
+                                       rel.replacingOccurrences(of: "Library/", with: "") + "/" + url.lastPathComponent,
+                                       isDir))
                 }
             }
+        }
+        // …потом считаем размеры параллельно — иначе сотни папок библиотеки
+        // обходятся по одной и раздел открывается секундами
+        let items = await mapLimit(candidates, 8) { cand -> CleanItem? in
+            let size = await duSizeCached(cand.path)
+            return CleanItem(path: cand.path, name: cand.name, size: size,
+                             mtime: nil, isDir: cand.isDir, note: nil)
         }
         return items.sorted { $0.size > $1.size }
     }
@@ -1049,7 +1102,8 @@ enum Scanner {
                                       "icloud", "icloudcontent", "mobilesync", "cloudkit",
                                       "knowledge", "callhistorydb", "addressbook", "safari"]
 
-        var orphans: [CleanItem] = []
+        // Кандидаты по именам (дёшево) — размеры потом, параллельно
+        var candidates: [(path: String, name: String, isDir: Bool)] = []
         let dirs = ["Library/Application Support", "Library/Caches", "Library/Preferences",
                     "Library/Saved Application State", "Library/HTTPStorages", "Library/Logs",
                     "Library/Containers", "Library/Group Containers",
@@ -1073,16 +1127,20 @@ enum Scanner {
                     !token.isEmpty && (base.contains(token) || (base.count >= 5 && token.contains(base)))
                 })
                 if !hasApp {
-                    let p = url.path
-                    let size = await duSize(p)
-                    if size < 256 * 1024 { continue }
                     let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-                    orphans.append(CleanItem(path: p,
-                                             name: rel.replacingOccurrences(of: "Library/", with: "") + "/" + url.lastPathComponent,
-                                             size: size, mtime: nil, isDir: isDir,
-                                             note: "приложение не найдено"))
+                    candidates.append((url.path,
+                                       rel.replacingOccurrences(of: "Library/", with: "") + "/" + url.lastPathComponent,
+                                       isDir))
                 }
             }
+        }
+        // Размеры — параллельно: раньше каждая папка обходилась по одной,
+        // на Application Support с сотнями подпапок это было главным тормозом
+        let orphans = await mapLimit(candidates, 8) { cand -> CleanItem? in
+            let size = await duSizeCached(cand.path)
+            if size < 256 * 1024 { return nil }
+            return CleanItem(path: cand.path, name: cand.name, size: size,
+                             mtime: nil, isDir: cand.isDir, note: "приложение не найдено")
         }
         return orphans.sorted { $0.size > $1.size }
     }
@@ -1123,6 +1181,42 @@ enum Scanner {
     /// Симлинки не разыменовываются; считаем allocated size (реально занятое на диске).
     static func duSize(_ path: String) async -> UInt64 {
         await Task.detached(priority: .userInitiated) { Self.duSizeSync(path) }.value
+    }
+
+    /// Кэш размеров папок «мусорных» категорий: путь → (mtime, размер).
+    /// Повторное сканирование не обходит папки, у которых дата изменения
+    /// не сдвинулась (та же идея, что в инкрементальном deepScan).
+    /// Живёт в памяти на время сессии — после чистки mtime родителя
+    /// меняется сама, поэтому протухшие размеры не залипают.
+    private final class DirSizeCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var map: [String: (mtime: TimeInterval, size: UInt64)] = [:]
+        func size(for path: String, mtime: TimeInterval) -> UInt64? {
+            lock.lock(); defer { lock.unlock() }
+            guard let e = map[path], abs(e.mtime - mtime) < 1.0 else { return nil }
+            return e.size
+        }
+        func store(_ path: String, mtime: TimeInterval, size: UInt64) {
+            lock.lock(); map[path] = (mtime, size); lock.unlock()
+        }
+    }
+    private static let dirSizeCache = DirSizeCache()
+
+    /// Размер папки с кэшем по mtime. mtime можно передать, если уже прочитана
+    /// вместе с листингом (иначе спросим у файла сами). Без mtime — не кэшируем.
+    static func duSizeCached(_ path: String, mtime: Date? = nil) async -> UInt64 {
+        let mt: TimeInterval
+        if let mtime {
+            mt = mtime.timeIntervalSince1970
+        } else {
+            let v = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey])
+            mt = v?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        }
+        guard mt > 0 else { return await duSize(path) }
+        if let cached = dirSizeCache.size(for: path, mtime: mt) { return cached }
+        let size = await duSize(path)
+        dirSizeCache.store(path, mtime: mt, size: size)
+        return size
     }
 
     /// Синхронная версия — звать из уже фонового контекста (deepScan и т.п.)

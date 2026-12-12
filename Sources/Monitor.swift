@@ -137,9 +137,16 @@ final class MonitorState {
             }
         }
         // Bluetooth-устройства — каждые 10 секунд (подключённые наушники
-        // хочется видеть быстро, но опрашивать каждый тик незачем)
+        // хочется видеть быстро, но опрашивать каждый тик незачем).
+        // Сам опрос — в фоне: KVC + IOBluetooth на главном потоке может
+        // давать микрофризы интерфейса.
         if tick % 5 == 1 {
-            btDevices = Self.bluetoothBatteries()
+            Task { [weak self] in
+                let devices = await Task.detached(priority: .utility) {
+                    MonitorState.bluetoothBatteries()
+                }.value
+                self?.btDevices = devices
+            }
         }
     }
 
@@ -346,7 +353,7 @@ final class MonitorState {
     /// поэтому фильтруем по самой батарее — bluetoothd обнуляет значения
     /// у отключённых устройств. Дубли (LE + классическое сопряжение одного
     /// устройства) схлопываем по адресу.
-    private static func bluetoothBatteries() -> [BTBattery] {
+    private nonisolated static func bluetoothBatteries() -> [BTBattery] {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return [] }
         func pct(_ device: IOBluetoothDevice, _ key: String) -> Int? {
             guard device.responds(to: Selector(key)),

@@ -148,9 +148,16 @@ struct TreemapCard: View {
             entries.append(("__other__", rest))
         }
 
+        // «Есть ли дети» — из множества родителей, посчитанного одним проходом.
+        // Раньше для каждого из ~20 блоков делался линейный поиск по всем
+        // ключам folderSizes (тысячи) — на каждую перерисовку карты.
+        var parents = Set<String>()
+        parents.reserveCapacity(model.disk.folderSizes.count)
+        for key in model.disk.folderSizes.keys {
+            parents.insert((key as NSString).deletingLastPathComponent)
+        }
         return entries.map { path, size in
-            let hasKids = path != "__other__"
-                && model.disk.folderSizes.keys.contains { $0.hasPrefix(path + "/") }
+            let hasKids = path != "__other__" && parents.contains(path)
             return TreeSlice(path: path,
                              name: path == "__other__"
                                 ? L10n.shared.t("map.other")
