@@ -128,11 +128,13 @@ final class MonitorState {
         localIP = net.ip
         updateNetSpeed(down: net.down, up: net.up)
 
-        // Корзина — раз в минуту (каждый 30-й тик по 2 секунды)
+        // Корзина — раз в минуту (каждый 30-й тик по 2 секунды).
+        // Через кэш по mtime: добавление/удаление меняет дату .Trash,
+        // поэтому цифра свежая, а неизменная Корзина не обходится заново.
         tick += 1
         if tick % 30 == 1 {
             Task { [weak self] in
-                let size = await Scanner.duSize(Scanner.trashDir)
+                let size = await Scanner.duSizeCached(Scanner.trashDir)
                 self?.trashSize = size > 0 ? size : nil
             }
         }

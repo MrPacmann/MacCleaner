@@ -992,7 +992,9 @@ enum Scanner {
             let bundleID = bundle?.bundleIdentifier ?? ""
             // Системные приложения Apple не трогаем
             if bundleID.hasPrefix("com.apple.") && !bundleID.hasPrefix("com.apple.Safari.WebApp") { return nil }
-            let size = await duSize(url.path)
+            // Размер — через кэш: mtime бандла меняется только при обновлении,
+            // поэтому повторное открытие раздела не обходит приложения заново
+            let size = await duSizeCached(url.path)
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             // Когда приложение запускали в последний раз (данные Spotlight)
             let lastUsed = (NSMetadataItem(url: url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date)
