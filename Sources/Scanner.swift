@@ -978,12 +978,14 @@ enum Scanner {
             }
         }
         // Токены установленных Homebrew-cask'ов (читаем один раз на весь список)
-        var caskTokens = Set<String>()
+        var tokens = Set<String>()
         for caskroom in ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] {
             if let names = try? FileManager.default.contentsOfDirectory(atPath: caskroom) {
-                for n in names { caskTokens.insert(n.lowercased()) }
+                for n in names { tokens.insert(n.lowercased()) }
             }
         }
+        // let-копия для захвата параллельным замыканием (Swift 6 sendable)
+        let caskTokens = tokens
         let apps = await mapLimit(found, 6) { url -> AppEntry? in
             let bundle = Bundle(url: url)
             let name = (bundle?.infoDictionary?["CFBundleDisplayName"] as? String)
@@ -1188,18 +1190,69 @@ enum Scanner {
     /// Кэш размеров папок «мусорных» категорий: путь → (mtime, размер).
     /// Повторное сканирование не обходит папки, у которых дата изменения
     /// не сдвинулась (та же идея, что в инкрементальном deepScan).
-    /// Живёт в памяти на время сессии — после чистки mtime родителя
-    /// меняется сама, поэтому протухшие размеры не залипают.
+    /// Персистентный: JSON в Application Support — первое сканирование после
+    /// перезапуска приложения тоже быстрое. Протухшие размеры не залипают:
+    /// после чистки mtime родителя меняется сама.
     private final class DirSizeCache: @unchecked Sendable {
+        private struct Entry: Codable { var mtime: Double; var size: UInt64 }
+
         private let lock = NSLock()
         private var map: [String: (mtime: TimeInterval, size: UInt64)] = [:]
+        private var loaded = false
+        private var dirty = false
+        private var saveScheduled = false
+
+        private var cacheURL: URL {
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("MacCleaner", isDirectory: true)
+                .appendingPathComponent("dirsize-cache.json")
+        }
+
         func size(for path: String, mtime: TimeInterval) -> UInt64? {
             lock.lock(); defer { lock.unlock() }
+            loadLocked()
             guard let e = map[path], abs(e.mtime - mtime) < 1.0 else { return nil }
             return e.size
         }
+
         func store(_ path: String, mtime: TimeInterval, size: UInt64) {
-            lock.lock(); map[path] = (mtime, size); lock.unlock()
+            lock.lock()
+            loadLocked()
+            map[path] = (mtime, size)
+            dirty = true
+            // Сохранение с debounce: во время сканирования store летят сотнями,
+            // файл пишем один раз через 3 секунды после последнего изменения
+            if !saveScheduled {
+                saveScheduled = true
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) { [weak self] in
+                    self?.saveIfNeeded()
+                }
+            }
+            lock.unlock()
+        }
+
+        private func loadLocked() {
+            guard !loaded else { return }
+            loaded = true
+            guard let data = try? Data(contentsOf: cacheURL),
+                  let decoded = try? JSONDecoder().decode([String: Entry].self, from: data)
+            else { return }
+            map = decoded.mapValues { ($0.mtime, $0.size) }
+        }
+
+        private func saveIfNeeded() {
+            lock.lock()
+            guard dirty else { saveScheduled = false; lock.unlock(); return }
+            let snapshot = map
+            dirty = false
+            saveScheduled = false
+            lock.unlock()
+            let encoded = snapshot.mapValues { Entry(mtime: $0.mtime, size: $0.size) }
+            guard let data = try? JSONEncoder().encode(encoded) else { return }
+            let url = cacheURL
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
         }
     }
     private static let dirSizeCache = DirSizeCache()
@@ -1267,24 +1320,34 @@ enum Scanner {
         }.value
     }
 
+    /// Параллельный map со скользящим окном: как только одна задача
+    /// завершилась — сразу запускается следующая. Раньше работало чанками:
+    /// вся пачка из `limit` задач ждала самую медленную, и одна тяжёлая
+    /// папка тормозила чанк целиком.
     static func mapLimit<T, R>(_ items: [T], _ limit: Int,
                                _ fn: @Sendable @escaping (T) async -> R?) async -> [R] where T: Sendable, R: Sendable {
-        var result: [R] = []
-        guard !items.isEmpty else { return result }
-        var index = 0
-        while index < items.count {
-            let end = min(index + limit, items.count)
-            let chunk = Array(items[index..<end])
-            let part: [R] = await withTaskGroup(of: R?.self) { group in
-                for item in chunk { group.addTask { await fn(item) } }
-                var acc: [R] = []
-                for await r in group { if let r { acc.append(r) } }
-                return acc
+        guard !items.isEmpty else { return [] }
+        return await withTaskGroup(of: R?.self) { group in
+            var result: [R] = []
+            result.reserveCapacity(items.count)
+            var next = 0
+            // Заполняем окно
+            while next < min(limit, items.count) {
+                let item = items[next]
+                next += 1
+                group.addTask { await fn(item) }
             }
-            result.append(contentsOf: part)
-            index = end
+            // Завершилась задача — забираем результат и подкидываем новую
+            while let r = await group.next() {
+                if let r { result.append(r) }
+                if next < items.count {
+                    let item = items[next]
+                    next += 1
+                    group.addTask { await fn(item) }
+                }
+            }
+            return result
         }
-        return result
     }
 }
 
