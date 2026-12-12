@@ -160,6 +160,12 @@ final class MenuBarController: NSObject {
     func quitApp() {
         NSApp.terminate(nil)
     }
+
+    /// Открыть главное окно сразу на нужном разделе (клик по секции панели)
+    func openApp(to section: AppSection) {
+        openApp()
+        CleanerViewModel.shared?.section = section
+    }
 }
 
 // MARK: - Панель метрик (popover)
@@ -169,15 +175,15 @@ struct MenuBarPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            cpuSection
+            navButton(to: .monitor) { cpuSection }
             divider
-            memorySection
+            navButton(to: .monitor) { memorySection }
             divider
-            diskSection
+            navButton(to: .map) { diskSection }
             divider
-            batterySection
+            navButton(to: .monitor) { batterySection }
             divider
-            networkSection
+            navButton(to: .monitor) { networkSection }
             divider
             footer
         }
@@ -189,6 +195,19 @@ struct MenuBarPanelView: View {
 
     private var divider: some View {
         Divider().padding(.vertical, 6)
+    }
+
+    /// Секция-кнопка: клик открывает приложение на соответствующем разделе
+    private func navButton<Content: View>(to section: AppSection,
+                                          @ViewBuilder _ content: () -> Content) -> some View {
+        Button {
+            MenuBarController.shared.openApp(to: section)
+        } label: {
+            content()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.shared.f("menubar.openIn", L10n.shared.t(section.titleKey)))
     }
 
     // MARK: Секции
