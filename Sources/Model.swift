@@ -98,6 +98,8 @@ final class L10n {
         "mbicon.cat": "Котик", "mbicon.flame": "Огонёк", "mbicon.satellite": "Спутник", "mbicon.rain": "Дождик",
         "menubar.free": "Свободно %@ из %@",
         "menubar.open": "Открыть Mac Cleaner",
+        "sb.group.analysis": "Анализ", "sb.group.cleaning": "Очистка",
+        "sb.group.apps": "Приложения", "sb.group.system": "Система",
         "menubar.openIn": "Открыть «%@»",
         "menubar.quit": "Выйти",
         "ob.welcome": "Добро пожаловать",
@@ -395,6 +397,8 @@ final class L10n {
         "mbicon.cat": "Cat", "mbicon.flame": "Flame", "mbicon.satellite": "Satellite", "mbicon.rain": "Rain",
         "menubar.free": "%@ free of %@",
         "menubar.open": "Open Mac Cleaner",
+        "sb.group.analysis": "Analysis", "sb.group.cleaning": "Cleanup",
+        "sb.group.apps": "Applications", "sb.group.system": "System",
         "menubar.openIn": "Open «%@»",
         "menubar.quit": "Quit",
         "ob.welcome": "Welcome",
@@ -944,6 +948,15 @@ enum AppSection: String, CaseIterable, Identifiable {
     case settings = "Настройки"
 
     var id: String { rawValue }
+
+    /// Группы сайдбара: заголовок (ключ локализации) + разделы.
+    /// Настройки сюда не входят — они закреплены внизу сайдбара.
+    static let sidebarGroups: [(titleKey: String, sections: [AppSection])] = [
+        ("sb.group.analysis",  [.overview, .map, .folders, .largeFiles, .duplicates]),
+        ("sb.group.cleaning",  [.junk, .downloads, .trash]),
+        ("sb.group.apps",      [.apps, .startup, .extensions]),
+        ("sb.group.system",    [.monitor, .privacyAudit, .history]),
+    ]
     var icon: String {
         switch self {
         case .overview: return "chart.pie"

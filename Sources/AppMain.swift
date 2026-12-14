@@ -245,12 +245,25 @@ struct SidebarView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 6)
 
-            VStack(spacing: 2) {
-                ForEach(AppSection.allCases.filter { $0 != .settings }) { section in
-                    SidebarRow(section: section)
+            // Разделы — сгруппированы (Анализ / Очистка / Приложения / Система).
+            // ScrollView: с заголовками групп список выше минимальной высоты окна.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(AppSection.sidebarGroups, id: \.titleKey) { group in
+                        Text(L10n.shared.t(group.titleKey))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 10)
+                            .padding(.bottom, 2)
+                        ForEach(group.sections) { section in
+                            SidebarRow(section: section)
+                        }
+                    }
                 }
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 10)
+            .scrollIndicators(.never)
 
             Spacer()
 
