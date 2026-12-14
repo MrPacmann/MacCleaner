@@ -9,6 +9,7 @@ import AppKit
 enum MenuBarIconStyle: String, CaseIterable, Identifiable {
     case trash, rotor, coffee, drop, newton, sheep, radiation
     case equalizer, fan, battery, pulse, hourglass, rocket, cat, flame, satellite, rain
+    case bee, beeLoop
 
     var id: String { rawValue }
     var titleKey: String { "mbicon." + rawValue }
@@ -57,6 +58,10 @@ enum MenuBarIconStyle: String, CaseIterable, Identifiable {
             return satelliteImage(t: t, cpu: cpu)
         case .rain:
             return rainImage(t: t, cpu: cpu)
+        case .bee:
+            return beeImage(t: t, cpu: cpu)
+        case .beeLoop:
+            return beeLoopImage(t: t, cpu: cpu)
         }
     }
 
@@ -717,6 +722,88 @@ enum MenuBarIconStyle: String, CaseIterable, Identifiable {
                                                  width: 1.1 * s, height: 1.8 * s),
                              xRadius: 0.55 * s, yRadius: 0.55 * s).fill()
             }
+        }
+    }
+
+    // MARK: Пчёлка — сидит и машет крылышками, скорость махания от CPU
+
+    private func beeImage(t: TimeInterval, cpu: Double) -> NSImage {
+        let flap = 0.4 + 0.6 * abs(sin(2 * Double.pi * (3 + cpu * 9) * t))
+        let bob = 0.5 * sin(2 * Double.pi * (0.8 + cpu * 2) * t)
+        return Self.render { s in
+            let dy = CGFloat(bob) * s
+            // Тело с полосками-прорезями (even-odd)
+            let body = NSBezierPath(ovalIn: NSRect(x: 4.5 * s, y: 5 * s + dy, width: 12 * s, height: 7.5 * s))
+            body.append(NSBezierPath(ovalIn: NSRect(x: (8.2 - 0.75) * s, y: 4.3 * s + dy, width: 1.5 * s, height: 9 * s)))
+            body.append(NSBezierPath(ovalIn: NSRect(x: (11.4 - 0.75) * s, y: 4.3 * s + dy, width: 1.5 * s, height: 9 * s)))
+            body.windingRule = .evenOdd
+            body.fill()
+            // Голова и жало — отдельно, чтобы не стали дырками
+            NSBezierPath(ovalIn: NSRect(x: 15.8 * s, y: 7 * s + dy, width: 4.8 * s, height: 4.8 * s)).fill()
+            let sting = NSBezierPath()
+            sting.move(to: NSPoint(x: 4.7 * s, y: 9.7 * s + dy))
+            sting.line(to: NSPoint(x: 2.6 * s, y: 8.8 * s + dy))
+            sting.line(to: NSPoint(x: 4.7 * s, y: 7.9 * s + dy))
+            sting.close()
+            sting.fill()
+            // Усики
+            let ant = NSBezierPath()
+            ant.move(to: NSPoint(x: 19.4 * s, y: 11.6 * s + dy))
+            ant.line(to: NSPoint(x: 20.8 * s, y: 13.8 * s + dy))
+            ant.move(to: NSPoint(x: 18.0 * s, y: 11.6 * s + dy))
+            ant.line(to: NSPoint(x: 18.6 * s, y: 14.0 * s + dy))
+            ant.lineWidth = 0.5 * s
+            ant.lineCapStyle = .round
+            ant.stroke()
+            NSBezierPath(ovalIn: NSRect(x: 20.55 * s, y: 13.55 * s + dy, width: 1.0 * s, height: 1.0 * s)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 18.35 * s, y: 13.75 * s + dy, width: 1.0 * s, height: 1.0 * s)).fill()
+            // Крылья: нижний край у тела, высота дышит с flap
+            NSColor.black.withAlphaComponent(0.9).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 6.8 * s, y: 12.6 * s + dy, width: 4.8 * s, height: CGFloat(5.6 * flap) * s)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 10.6 * s, y: 12.8 * s + dy, width: 5.4 * s, height: CGFloat(6.2 * flap) * s)).fill()
+            NSColor.black.setFill()
+        }
+    }
+
+    // MARK: Пчёлка в полёте — летит по восьмёрке с пунктирным шлейфом
+
+    private func beeLoopImage(t: TimeInterval, cpu: Double) -> NSImage {
+        let speed = 0.18 + cpu * 0.9
+        let theta = 2 * Double.pi * speed * t
+        let flap = 0.4 + 0.6 * abs(sin(2 * Double.pi * (3 + cpu * 9) * t))
+        return Self.render { s in
+            func pos(_ th: Double) -> NSPoint {
+                NSPoint(x: (11 + 7.2 * sin(th)) * s, y: (11 + 4.6 * sin(2 * th)) * s)
+            }
+            // Направление полёта по знаку скорости вдоль X
+            let dir: CGFloat = pos(theta + 0.01).x >= pos(theta).x ? 1 : -1
+            // Пунктирный шлейф
+            for k in 1...7 {
+                let p = pos(theta - Double(k) * 0.16)
+                NSColor.black.withAlphaComponent(0.55 * (1 - Double(k) / 8.5)).setFill()
+                NSBezierPath(ovalIn: NSRect(x: p.x - 0.35 * s, y: p.y - 0.35 * s, width: 0.7 * s, height: 0.7 * s)).fill()
+            }
+            NSColor.black.setFill()
+            let p = pos(theta)
+            let bx = p.x, by = p.y
+            // Тело с полоской-прорезью
+            let body = NSBezierPath(ovalIn: NSRect(x: bx - 2.7 * s, y: by - 2.0 * s, width: 5.4 * s, height: 4.0 * s))
+            body.append(NSBezierPath(ovalIn: NSRect(x: bx + dir * 0.8 * s - 0.4 * s, y: by - 2.3 * s, width: 0.8 * s, height: 4.6 * s)))
+            body.windingRule = .evenOdd
+            body.fill()
+            // Голова
+            NSBezierPath(ovalIn: NSRect(x: bx + dir * 3.3 * s - 1.05 * s, y: by - 1.05 * s, width: 2.1 * s, height: 2.1 * s)).fill()
+            // Жало
+            let sting = NSBezierPath()
+            sting.move(to: NSPoint(x: bx - dir * 2.7 * s, y: by + 0.9 * s))
+            sting.line(to: NSPoint(x: bx - dir * 3.6 * s, y: by))
+            sting.line(to: NSPoint(x: bx - dir * 2.7 * s, y: by - 0.9 * s))
+            sting.close()
+            sting.fill()
+            // Крыло
+            NSColor.black.withAlphaComponent(0.9).setFill()
+            NSBezierPath(ovalIn: NSRect(x: bx - 0.4 * dir * s - 1.3 * s, y: by + 1.7 * s, width: 2.6 * s, height: CGFloat(2.2 * flap) * s)).fill()
+            NSColor.black.setFill()
         }
     }
 }
