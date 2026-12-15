@@ -5,6 +5,7 @@ import UserNotifications
 /// Системные уведомления: новая версия приложения и умное напоминание
 /// «накопилось X ГБ мусора». Клик по уведомлению открывает главное окно.
 @MainActor
+@Observable
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
 
@@ -13,16 +14,22 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     /// Напоминание не чаще раза в сутки
     static let cleanableCooldown: TimeInterval = 24 * 3600
 
+    /// Системное разрешение на уведомления отозвано (для предупреждения в Настройках)
+    var systemNotificationsDenied = false
+
     private var timers: [Timer] = []
 
     func setup() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+        Task {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            await refreshAuthorization()
+        }
 
-        // Обновления: периодическая фоновая проверка раз в 6 часов
-        // (проверка при запуске уже делает AppMain)
-        timers.append(Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+        // Обновления: периодическая фоновая проверка раз в час
+        // (проверка при запуске уже делает AppMain; лимит GitHub API — 60/час с IP)
+        timers.append(Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { await UpdateChecker.shared.check(silent: true) }
         })
 
@@ -42,18 +49,35 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         guard CleanerViewModel.shared?.notifyUpdates ?? true else { return }
         let lastNotified = UserDefaults.standard.string(forKey: "notifyUpdateLastVersion")
         guard lastNotified != version else { return }   // про эту версию уже сообщали
-        UserDefaults.standard.set(version, forKey: "notifyUpdateLastVersion")
         let content = UNMutableNotificationContent()
         content.title = L10n.shared.f("ntf.update.title", version)
         content.body = L10n.shared.t("ntf.update.body")
         content.sound = .default
         let req = UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil)
-        Task { try? await UNUserNotificationCenter.current().add(req) }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            // Нет разрешения — не помечаем как уведомлённую: вдруг включат позже
+            guard settings.authorizationStatus == .authorized
+                    || settings.authorizationStatus == .provisional else { return }
+            do {
+                try await center.add(req)
+                // Помечаем только после успешной постановки в очередь —
+                // иначе при сбое доставки ретрая бы не было
+                UserDefaults.standard.set(version, forKey: "notifyUpdateLastVersion")
+            } catch { /* не помечаем — попробуем при следующей проверке */ }
+        }
     }
 
     /// Текущая версия — последняя: снимаем бейдж Dock
     func clearUpdateBadge() {
         NSApp.dockTile.badgeLabel = nil
+    }
+
+    /// Обновить статус системного разрешения (для предупреждения в Настройках)
+    func refreshAuthorization() async {
+        let s = await UNUserNotificationCenter.current().notificationSettings()
+        systemNotificationsDenied = (s.authorizationStatus == .denied)
     }
 
     /// Периодическая проверка: сколько можно освободить прямо сейчас.
@@ -77,11 +101,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         try? await UNUserNotificationCenter.current().add(req)
     }
 
+    /// Показывать баннеры даже когда приложение активно.
+    /// Без этого macOS глушит уведомления от frontmost-приложения,
+    /// а проверка обновлений как раз срабатывает при запуске.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
     /// Клик по уведомлению: «sentinel-…» — лист очистки остатков,
     /// «cleanable» — раздел «Системный мусор», остальное — просто главное окно
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
-        let id = response.notification.request.identifier
+                                            didReceive response: UNNotificationResponse) async {        let id = response.notification.request.identifier
         await MainActor.run {
             if id.hasPrefix("sentinel-") {
                 let bundleID = String(id.dropFirst("sentinel-".count))

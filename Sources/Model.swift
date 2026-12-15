@@ -225,6 +225,18 @@ final class L10n {
         "catname.archives": "Архивы и образы", "catname.docs": "Документы",
         "catname.apps": "Приложения", "catname.dev": "Разработка", "catname.other": "Другое",
         "help.deselect": "Снять выбор со всех файлов",
+        "help.title": "Помощь и справка",
+        "help.desc": "Горячие клавиши, как это работает, история версий",
+        "help.shortcuts": "Горячие клавиши",
+        "help.search": "Поиск по файлам",
+        "help.deleteSelected": "Удалить выбранное",
+        "help.how": "Как это работает",
+        "help.how.0": "Быстрое сканирование проверяет типичные места скопления мусора; глубокое обходит весь диск и строит его карту.",
+        "help.how.1": "Удаление — только в Корзину: ничего не стирается безвозвратно, всегда можно вернуть.",
+        "help.how.2": "Sentinel следит за Корзиной: попадёт туда .app — предложит дочистить его остатки.",
+        "help.how.3": "Меню-бар показывает CPU, память, диск, сеть и батарею в реальном времени; клик по секции открывает нужную вкладку.",
+        "help.how.4": "Обновления проверяются каждый час через GitHub Releases; новая версия ставится в один клик.",
+        "help.changelog": "История версий",
         "help.catOpen": "Открыть файлы категории «%@»",
         "help.finderOpen": "Открыть в Finder и посмотреть содержимое",
         "help.tapOpen": "нажмите, чтобы открыть",
@@ -305,6 +317,8 @@ final class L10n {
         "stn.body": "Остались служебные файлы: %d шт. · %@ — дочистить?",
         "uninst.leftovers.t": "Дочистить остатки «%@»?",
         "settings.ntf.sentinel": "Остатки приложений в Корзине",
+        "settings.ntf.denied": "Уведомления запрещены в системных настройках — включите их, иначе предупреждения не придут.",
+        "settings.ntf.denied.open": "Открыть настройки",
         "settings.launchAtLogin": "Запускать при входе в систему",
         "sec.privacyaudit": "Аудит разрешений",
         "sub.privacyaudit": "Кто имеет доступ к камере, микрофону, диску и другим данным.",
@@ -525,6 +539,18 @@ final class L10n {
         "catname.archives": "Archives & Disk Images", "catname.docs": "Documents",
         "catname.apps": "Applications", "catname.dev": "Development", "catname.other": "Other",
         "help.deselect": "Clear selection",
+        "help.title": "Help",
+        "help.desc": "Keyboard shortcuts, how it works, version history",
+        "help.shortcuts": "Keyboard shortcuts",
+        "help.search": "Search files",
+        "help.deleteSelected": "Delete selected",
+        "help.how": "How it works",
+        "help.how.0": "Quick scan checks typical junk locations; deep scan walks the whole disk and builds its map.",
+        "help.how.1": "Deletion goes to the Trash only: nothing is erased permanently, you can always restore.",
+        "help.how.2": "Sentinel watches the Trash: drop an .app there and it will offer to clean its leftovers.",
+        "help.how.3": "The menu bar shows CPU, memory, disk, network and battery in real time; clicking a section opens the matching tab.",
+        "help.how.4": "Updates are checked hourly via GitHub Releases; a new version installs in one click.",
+        "help.changelog": "Version history",
         "help.catOpen": "Open files in “%@”",
         "help.finderOpen": "Open in Finder to inspect",
         "help.tapOpen": "click to open",
@@ -605,6 +631,8 @@ final class L10n {
         "stn.body": "Leftover files found: %d items · %@ — clean them up?",
         "uninst.leftovers.t": "Clean up %@ leftovers?",
         "settings.ntf.sentinel": "Leftovers of trashed apps",
+        "settings.ntf.denied": "Notifications are disabled in System Settings — enable them, otherwise alerts won't arrive.",
+        "settings.ntf.denied.open": "Open Settings",
         "settings.launchAtLogin": "Launch at login",
         "sec.privacyaudit": "Permissions Audit",
         "sub.privacyaudit": "Who has access to your camera, microphone, disk and other data.",
@@ -1000,21 +1028,21 @@ enum AppSection: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Горячая клавиша раздела (нажимается с ⌘): 1…9 по порядку в сайдбаре,
-    /// 0 — Корзина, запятая — Настройки (стандарт macOS).
-    /// У Расширений, Истории и Мониторинга нет — цифры кончились.
+    /// Горячая клавиша раздела (нажимается с ⌘): 1…9 и 0 — строго по порядку
+    /// в сайдбаре (группы сверху вниз), запятая — Настройки (стандарт macOS).
+    /// У Расширений, Мониторинга, Аудита и Истории нет — цифры кончились.
     var shortcutKey: KeyEquivalent? {
         switch self {
         case .overview: return "1"
-        case .largeFiles: return "2"
+        case .map: return "2"
         case .folders: return "3"
-        case .map: return "4"
+        case .largeFiles: return "4"
         case .duplicates: return "5"
-        case .apps: return "6"
+        case .junk: return "6"
         case .downloads: return "7"
-        case .junk: return "8"
-        case .startup: return "9"
-        case .trash: return "0"
+        case .trash: return "8"
+        case .apps: return "9"
+        case .startup: return "0"
         case .settings: return ","
         case .extensions, .monitor, .history, .privacyAudit: return nil
         }

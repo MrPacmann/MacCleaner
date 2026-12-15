@@ -1755,6 +1755,7 @@ struct SettingsView: View {
     @Environment(CleanerViewModel.self) private var model
     @State private var installing = false
     @State private var installFailed = false
+    @State private var showHelp = false
 
     var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -1965,7 +1966,47 @@ struct SettingsView: View {
                                 .toggleStyle(.switch)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 10)
+                        // Системное разрешение на уведомления отозвано — галочки не помогут
+                        if NotificationManager.shared.systemNotificationsDenied {
+                            Divider()
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(L10n.shared.t("settings.ntf.denied"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button(L10n.shared.t("settings.ntf.denied.open")) {
+                                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                }
+                                .buttonStyle(.bordered).controlSize(.small)
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                        }
                     }
+                }
+                .onAppear { Task { await NotificationManager.shared.refreshAuthorization() } }
+
+                // Помощь
+                Card {
+                    Button { showHelp = true } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "questionmark.circle", color: Theme.accent, size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.shared.t("help.title")).font(.callout.weight(.semibold))
+                                Text(L10n.shared.t("help.desc"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.callout.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(16)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 // О приложении
@@ -1989,6 +2030,7 @@ struct SettingsView: View {
             }
             .padding(24)
         }
+        .sheet(isPresented: $showHelp) { HelpView() }
     }
 
     /// Кнопка/статус проверки обновлений (GitHub Releases)

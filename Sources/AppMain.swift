@@ -24,7 +24,8 @@ struct MacCleanerApp: App {
         .defaultPosition(.center)
         .commands {
             CommandMenu(L10n.shared.t("menu.navigate")) {
-                ForEach(AppSection.allCases) { section in
+                // Порядок пунктов = порядок в сайдбаре (по группам), Настройки — в конце
+                ForEach(AppSection.sidebarGroups.flatMap(\.sections) + [.settings]) { section in
                     if let key = section.shortcutKey {
                         Button(L10n.shared.t(section.titleKey)) { model.section = section }
                             .keyboardShortcut(key, modifiers: .command)
