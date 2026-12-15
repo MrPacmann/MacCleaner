@@ -114,6 +114,9 @@ struct HelpView: View {
 
     /// Статический журнал версий (новые сверху); офлайн-доступен
     private static let releases: [ReleaseNotes] = [
+        .init(version: "1.13.3",
+              ru: ["Системное имя приложения теперь «Mac Cleaner» (было «Чистка Mac») — в Dock, Finder и диалогах macOS"],
+              en: ["The app's system name is now \"Mac Cleaner\" (was \"Чистка Mac\") — in the Dock, Finder and macOS dialogs"]),
         .init(version: "1.13.2",
               ru: ["Исправлены уведомления о новых версиях: баннеры теперь показываются, даже когда приложение открыто",
                    "Проверка обновлений — каждый час вместо шести; предупреждение в Настройках, если уведомления запрещены в системе",
