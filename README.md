@@ -35,17 +35,22 @@
 - **Large Files & Heavy Folders** — 50 MB+ files and 100 MB+ folders, with search and sorting
 - **Duplicates** — exact content comparison (SHA-256)
 - **Applications** — uninstall with leftovers, reset app data without removing the app, long-unused apps, "orphan" leftovers of removed apps (Application Support, Containers, LaunchAgents and more)
-- **System Junk** — caches and logs, Xcode (DerivedData, simulators, DeviceSupport), package managers (npm, pip, Homebrew, Gradle, Maven, SwiftPM, Cargo, Go), node_modules, project build dirs (dist, .next, target, build, Pods, venv), Docker, iPhone/iPad backups, Mail attachments & caches, crash logs, partial downloads, broken plists, browser history and cookies
-- **Monitor** — CPU, memory, disk, battery, thermal state and network in real time; public IP with country flag (spot an active VPN)
+- **System Junk** — caches and logs, Xcode (DerivedData, simulators, DeviceSupport), package managers (npm, pip, Homebrew, Gradle, Maven, SwiftPM, Cargo, Go), node_modules, project build dirs (dist, .next, target, build, Pods, venv), Docker, iPhone/iPad backups, Mail attachments & caches, Steam games (sizes, workshop content, shader caches), crash logs, partial downloads, broken plists, browser history and cookies
+- **Monitor** — CPU, memory, disk, battery, thermal state and network in real time; public IP with country flag (spot an active VPN); battery health (cycles, wear %, condition) and charge of Bluetooth devices (AirPods L/R, mouse, keyboard)
+- **Permission Audit** — which apps can access the camera, microphone, full disk, screen recording and more, with one-click links to System Settings
+- **Sentinel** — watches the Trash: drop an .app there and it offers to clean its leftovers right away
 - **System Extensions** — Quick Look, internet plug-ins, services, preference panes, Spotlight importers
 - **Login Items** — user agents, including broken ones (the app is already gone)
 - **Downloads** — files older than 30 days
 - **Trash** — browse and empty
 - **History** — cleanup log, free-space chart and "what grew since last scan"
-- **Menu Bar** — live metrics panel and a choice of animated icons (trash can, engine rotor, sheep, radiation and more); animation speed follows CPU load and goes easy on the battery
+- **Menu Bar** — live metrics panel where every section is clickable and opens the matching tab, plus a choice of 12 animated icons (trash can, engine rotor, sheep, bee and more); animation speed follows CPU load and goes easy on the battery
+- **Notifications** — new-version alerts (checked hourly) and a smart "N GB of junk piled up" reminder; both optional
 - **Shortcuts** — "Start scan" and "Empty Trash" actions for Apple Shortcuts and Siri
 - **Auto-updates** — the app downloads new versions from GitHub Releases and installs them itself
-- **Hotkeys** — ⌘1…⌘0 to jump between sections, ⌘F to search
+- **Launch at login** — optional autostart
+- **Hotkeys** — ⌘1…⌘0 to jump between sections, ⌘F to search, ⌘⌫ to delete selected
+- **Built-in Help** — shortcuts, how the app works and full version history, right in Settings
 - Russian and English UI; dark, light and auto (follows system) themes
 
 ## Safety
