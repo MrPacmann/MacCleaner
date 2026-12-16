@@ -114,6 +114,11 @@ struct HelpView: View {
 
     /// Статический журнал версий (новые сверху); офлайн-доступен
     private static let releases: [ReleaseNotes] = [
+        .init(version: "1.13.4",
+              ru: ["Исправлено падение после сна: macOS сбрасывает сетевые счётчики, из-за чего скорость сети считалась гигантской и роняла приложение",
+                   "Защита от переполнений в форматтере размеров и карте диска"],
+              en: ["Fixed a crash after sleep: macOS resets network counters, producing a bogus giant speed value that crashed the app",
+                   "Overflow hardening in the size formatter and disk map"]),
         .init(version: "1.13.3",
               ru: ["Системное имя приложения теперь «Mac Cleaner» (было «Чистка Mac») — в Dock, Finder и диалогах macOS"],
               en: ["The app's system name is now \"Mac Cleaner\" (was \"Чистка Mac\") — in the Dock, Finder and macOS dialogs"]),

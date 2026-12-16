@@ -121,7 +121,8 @@ struct TreemapCard: View {
     ]
 
     static func color(for path: String) -> Color {
-        palette[abs(path.hashValue) % palette.count]
+        // magnitude, не abs(): abs(Int.min) трапает переполнение
+        palette[Int(path.hashValue.magnitude) % palette.count]
     }
 
     /// Дети текущего уровня: глубина 1 → из topLevel, глубже → из folderSizes

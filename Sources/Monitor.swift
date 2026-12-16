@@ -241,9 +241,13 @@ final class MonitorState {
         if let prev = prevNet {
             let dt = now.timeIntervalSince(prev.at)
             if dt > 0 {
-                // &- переживает 32-битное переполнение счётчиков
-                netDown = UInt64(Double(down &- prev.down) / dt)
-                netUp = UInt64(Double(up &- prev.up) / dt)
+                // Счётчики интерфейса сбрасываются после сна/переподключения сети:
+                // если новое значение меньше старого, считаем дельту нулевой,
+                // иначе заворачивающее вычитание даст ~1.8e19 и крашнет форматтер
+                let dDown = down >= prev.down ? down - prev.down : 0
+                let dUp = up >= prev.up ? up - prev.up : 0
+                netDown = UInt64(Double(dDown) / dt)
+                netUp = UInt64(Double(dUp) / dt)
             }
         }
         prevNet = (down, up, now)

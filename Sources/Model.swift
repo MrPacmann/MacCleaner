@@ -802,7 +802,7 @@ struct DupeGroup: Identifiable, Hashable {
     let hash: String
     let size: UInt64
     var paths: [String]
-    var waste: UInt64 { size * UInt64(paths.count - 1) }
+    var waste: UInt64 { size &* UInt64(paths.count - 1) }   // &*: страховка от трапа переполнения
 }
 
 @Observable
@@ -1690,17 +1690,20 @@ final class CleanerViewModel {
 enum Format {
     static func bytes(_ value: UInt64) -> String {
         if value == 0 { return "0 Б" }
-        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
+        // clamping: защита от переполнения Int64 на мусорных значениях
+        // (например, сброс сетевых счётчиков после сна)
+        return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
     }
     /// Для оперативной памяти — 1024-базовые единицы:
     /// 24 ГиБ показываются как «24 ГБ», а не «25,77 GB»
     static func memory(_ value: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .memory)
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .memory)
     }
     /// Со знаком: «+1,2 ГБ» / «−300 МБ» (для «Что выросло»)
     static func signedBytes(_ value: Int64) -> String {
         if value == 0 { return "0" }
-        let absStr = ByteCountFormatter.string(fromByteCount: abs(value), countStyle: .file)
+        // magnitude + clamping: abs(Int64.min) трапает переполнение
+        let absStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: value.magnitude), countStyle: .file)
         return (value > 0 ? "+" : "−") + absStr
     }
     static func date(_ date: Date?) -> String {
